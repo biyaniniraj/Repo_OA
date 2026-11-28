@@ -1,0 +1,71 @@
+# Calendar Spread Advisor - System Configuration
+
+system:
+  name: "Calendar Spread Advisor"
+  version: "1.0.0"
+  timezone: "Asia/Kolkata"
+
+market_hours:
+  start_time: "09:15"
+  end_time: "15:30"
+  trading_days: [0, 1, 2, 3, 4]  # Monday-Friday (0=Monday, 6=Sunday)
+
+scheduling:
+  interval_minutes: 15
+  mode: "cron"  # Options: "apscheduler" (dev), "cron" (prod)
+
+agents:
+  market_research:
+    llm_model: "claude-sonnet-4"
+    max_tokens: 2500
+    temperature: 0.3
+    cache_duration_minutes: 30
+
+  strategy_advisor:
+    llm_model: "claude-sonnet-4"
+    max_tokens_entry: 3000
+    max_tokens_adjustment: 2000
+    temperature: 0.3
+    max_recommendations_per_run: 3
+    entry_filters:
+      min_open_interest: 1000
+      min_volume: 500
+      max_iv_percentile: 50
+      min_risk_reward: 2.0
+
+  position_monitor:
+    api_timeout_seconds: 10
+    greeks_risk_free_rate: 0.07
+    max_retries: 3
+
+  alert_engine:
+    llm_model: "claude-sonnet-4"
+    max_tokens: 1500
+    temperature: 0.4
+    deduplication:
+      enabled: true
+      material_change_thresholds:
+        profit_increase_pct: 5.0
+        loss_increase_pct: 10.0
+        spot_move_increase_pct: 1.0
+      max_alerts_per_position_per_day: 5
+    email:
+      max_retries: 3
+      retry_delay_seconds: 5
+    purge_schedule:
+      time: "15:30"
+
+kite_api:
+  timeout_seconds: 10
+  max_retries: 3
+  rate_limit_delay_seconds: 1
+  circuit_breaker:
+    failure_threshold: 5
+    timeout_seconds: 60
+
+logging:
+  level: "INFO"  # DEBUG, INFO, WARNING, ERROR, CRITICAL
+  format: "%(asctime)s - %(name)s - %(levelname)s - %(message)s"
+  file_rotation:
+    max_bytes: 10485760  # 10MB
+    backup_count: 5

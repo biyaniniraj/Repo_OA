@@ -1,0 +1,150 @@
+# Calendar Spread Strike Selection - Scoring Configuration
+# Total weights must sum to 100%
+
+scoring_factors:
+  # 1. LIQUIDITY FACTORS (25%)
+  liquidity:
+    total_weight: 0.25
+    subfactors:
+      front_leg_oi:
+        weight: 0.40  # 10% of total (40% of 25%)
+        description: "Front leg open interest"
+        target: 50000
+        minimum: 1000
+
+      back_leg_oi:
+        weight: 0.40  # 10% of total
+        description: "Back leg open interest"
+        target: 100000
+        minimum: 1000
+
+      bid_ask_spread:
+        weight: 0.20  # 5% of total
+        description: "Bid-ask spread tightness"
+        target: 2.0  # ₹2 or less
+        maximum: 10.0  # Reject if >₹10
+
+  # 2. POSITIONING FACTORS (25%)
+  positioning:
+    total_weight: 0.25
+    subfactors:
+      atm_distance:
+        weight: 0.60  # 15% of total
+        description: "Distance from ATM (closer = better)"
+        optimal: 0  # ATM
+        acceptable_range: 100  # ±100 points
+
+      moneyness_preference:
+        weight: 0.40  # 10% of total
+        description: "Preference for ATM/slight OTM"
+        scoring:
+          atm: 100  # Highest score
+          otm_slight: 85  # -100 to -200 for PE, +100 to +200 for CE
+          itm_slight: 70
+          deep_otm: 40
+          deep_itm: 30
+
+  # 3. GREEKS & RISK (20%)
+  greeks:
+    total_weight: 0.20
+    subfactors:
+      net_theta:
+        weight: 0.50  # 10% of total
+        description: "Net theta (front - back), higher = better"
+        target: 15.0  # Target net theta per day
+
+      net_vega:
+        weight: 0.25  # 5% of total
+        description: "Net vega (back - front), positive preferred"
+        target: 50.0  # Moderate positive vega
+
+      net_delta:
+        weight: 0.25  # 5% of total
+        description: "Net delta, closer to 0 = more neutral"
+        optimal: 0
+        acceptable_range: 0.15  # ±0.15 delta
+
+  # 4. ECONOMICS (15%)
+  economics:
+    total_weight: 0.15
+    subfactors:
+      net_debit:
+        weight: 0.45  # 6.75% of total
+        description: "Net debit (lower = less risk, but need balance)"
+        optimal: 10000  # ₹10k per lot
+        acceptable_range: [5000, 25000]
+
+      margin_efficiency:
+        weight: 0.35  # 5.25% of total
+        description: "Net debit / total capital blocked"
+        target: 0.15  # 15% efficiency (₹10k debit on ₹65k total)
+
+      risk_reward_potential:
+        weight: 0.20  # 3% of total
+        description: "Estimated profit potential / max loss"
+        target: 0.30  # 30% return potential
+
+  # 5. VOLATILITY (10%)
+  volatility:
+    total_weight: 0.10
+    subfactors:
+      iv_percentile:
+        weight: 0.50  # 5% of total
+        description: "IV percentile (lower = better for entry)"
+        optimal: 25  # 25th percentile
+        maximum: 50  # Reject if > 50th percentile
+
+      iv_skew:
+        weight: 0.30  # 3% of total
+        description: "Front IV vs Back IV"
+        optimal_ratio: 1.0  # Front IV = Back IV
+        acceptable_range: [0.8, 1.2]
+
+      iv_term_structure:
+        weight: 0.20  # 2% of total
+        description: "Normal term structure (farther = higher IV)"
+        preference: "normal"  # vs inverted
+
+  # 6. TECHNICAL FACTORS (5%)
+  technical:
+    total_weight: 0.05
+    subfactors:
+      support_resistance:
+        weight: 0.60  # 3% of total
+        description: "Proximity to key support/resistance"
+        bonus_if_near: 50  # Bonus points if within 50 points
+
+      max_pain:
+        weight: 0.40  # 2% of total
+        description: "Distance from max pain strike"
+        optimal_distance: 100  # Prefer strikes 100 points from max pain
+
+# Minimum thresholds (must pass to be considered)
+minimum_requirements:
+  front_leg_oi: 1000
+  back_leg_oi: 1000
+  bid_ask_spread_max: 15.0  # ₹15 max
+  iv_percentile_max: 50
+  net_debit_min: 1000  # At least ₹1k
+  net_debit_max: 50000  # At most ₹50k per lot
+
+# Bonus/penalty adjustments
+adjustments:
+  round_number_bonus: 5  # +5 points for strikes at 00 (25500, 25000)
+  volume_surge_bonus: 10  # +10 if today's volume > 2x average
+  oi_increase_bonus: 5  # +5 if OI increased from yesterday
+  liquidity_tier_bonus:
+    exceptional: 15  # OI > 200k both legs
+    excellent: 10    # OI > 100k both legs
+    good: 5          # OI > 50k both legs
+
+# Presentation settings
+comparison_settings:
+  show_top_n_oi_strikes: 3
+  show_atm_range: 2  # ATM ±2 strikes
+  ascii_bar_max_width: 20
+  color_coding:
+    excellent: "✅✅"
+    good: "✅"
+    acceptable: "⚠️"
+    poor: "❌"

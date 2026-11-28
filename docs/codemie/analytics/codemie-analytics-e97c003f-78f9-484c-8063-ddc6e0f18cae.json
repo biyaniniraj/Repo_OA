@@ -1,0 +1,268 @@
+{
+  "meta": {
+    "generatedAt": "2026-11-27T08:14:29.512Z",
+    "rangeLabel": "all",
+    "agents": [
+      "claude"
+    ],
+    "projectFilter": "all",
+    "totals": {
+      "sessions": 1,
+      "durationMs": 221040,
+      "turns": 11,
+      "files": 3,
+      "netLines": 7,
+      "toolCallsTotal": 7,
+      "toolSuccessRate": 85.7,
+      "totalCostUSD": 0.19043937,
+      "cacheReadCostUSD": 0.10783707000000001,
+      "pricedSessions": 1
+    },
+    "unpricedModels": [],
+    "estimatedModels": [],
+    "localModels": [],
+    "coverage": [
+      {
+        "agentName": "claude",
+        "total": 1,
+        "priced": 1,
+        "withLog": 1
+      }
+    ],
+    "periodStart": "2026-11-27T08:10:41.133Z",
+    "periodEnd": "2026-11-27T08:14:22.173Z"
+  },
+  "sessions": [
+    {
+      "sessionId": "e97c003f-78f9-484c-8063-ddc6e0f18cae",
+      "agentName": "claude",
+      "provider": "ai-run-sso",
+      "title": "what are the mcp tools configured ?",
+      "project": "/Users/niraj_biyani/Desktop/OptionsAnalysis",
+      "branch": "HEAD",
+      "startTime": 1795767041133,
+      "durationMs": 221040,
+      "turns": 11,
+      "fileOps": 3,
+      "linesAdded": 7,
+      "linesRemoved": 0,
+      "linesModified": 0,
+      "netLines": 7,
+      "filesChanged": 1,
+      "filesWritten": 0,
+      "filesEdited": 1,
+      "toolCallsTotal": 7,
+      "toolCallsSuccess": 6,
+      "toolCallsFailure": 1,
+      "models": [
+        "claude-sonnet-4-5-20250929"
+      ],
+      "languages": [
+        "json"
+      ],
+      "tools": [
+        {
+          "toolName": "Read",
+          "totalCalls": 3,
+          "successCount": 3,
+          "failureCount": 0,
+          "successRate": 100
+        },
+        {
+          "toolName": "Bash",
+          "totalCalls": 2,
+          "successCount": 2,
+          "failureCount": 0,
+          "successRate": 100
+        },
+        {
+          "toolName": "Edit",
+          "totalCalls": 2,
+          "successCount": 1,
+          "failureCount": 1,
+          "successRate": 50
+        }
+      ],
+      "tokens": {
+        "input": 88,
+        "output": 2761,
+        "cacheRead": 326779,
+        "cacheCreation": 5569,
+        "cacheCreation1h": 5569,
+        "total": 335197
+      },
+      "costUSD": 0.19043937,
+      "cacheReadCostUSD": 0.10783707000000001,
+      "perModelCost": [
+        {
+          "model": "claude-sonnet-4-5-20250929",
+          "tokens": {
+            "input": 88,
+            "output": 2761,
+            "cacheRead": 326779,
+            "cacheCreation": 5569,
+            "cacheCreation1h": 5569,
+            "total": 335197
+          },
+          "costUSD": 0.19043937,
+          "unpriced": false
+        }
+      ],
+      "hadLog": true,
+      "agentSessionFile": "/Users/niraj_biyani/.claude/projects/-Users-niraj-biyani-Desktop-OptionsAnalysis/d6d647ac-d83a-4510-8444-e651dec3c921.jsonl",
+      "costSeries": [
+        {
+          "t": 1795767059361,
+          "cost": 0.037481070000000005,
+          "tokens": 29303
+        },
+        {
+          "t": 1795767076542,
+          "cost": 0.052426110000000005,
+          "tokens": 58881
+        },
+        {
+          "t": 1795767080271,
+          "cost": 0.06620724,
+          "tokens": 88725
+        },
+        {
+          "t": 1795767103002,
+          "cost": 0.08337549,
+          "tokens": 118834
+        },
+        {
+          "t": 1795767104862,
+          "cost": 0.09757505999999999,
+          "tokens": 149052
+        },
+        {
+          "t": 1795767106598,
+          "cost": 0.10861916999999999,
+          "tokens": 179325
+        },
+        {
+          "t": 1795767122001,
+          "cost": 0.12471623999999999,
+          "tokens": 209898
+        },
+        {
+          "t": 1795767172600,
+          "cost": 0.14507361,
+          "tokens": 241000
+        },
+        {
+          "t": 1795767193112,
+          "cost": 0.16040178,
+          "tokens": 272194
+        },
+        {
+          "t": 1795767203082,
+          "cost": 0.17501682,
+          "tokens": 303562
+        },
+        {
+          "t": 1795767241725,
+          "cost": 0.19043937,
+          "tokens": 335197
+        }
+      ],
+      "costSource": "native-estimate",
+      "costBasis": "standard-api-tokens",
+      "dispatchesComplete": true,
+      "rootOwnCostUSD": 0.1731267,
+      "unlinkedCostUSD": 0,
+      "unlinkedAgentIds": [],
+      "observedEnd": 1795767262173,
+      "rootOwnTokens": {
+        "input": 88,
+        "output": 2761,
+        "cacheRead": 326779,
+        "cacheCreation": 5569,
+        "cacheCreation1h": 5569,
+        "total": 335197
+      },
+      "unlinkedTokens": {
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheCreation": 0,
+        "cacheCreation1h": 0,
+        "total": 0
+      },
+      "modelTimeline": [
+        {
+          "t": 1795767059361,
+          "model": "claude-sonnet-4-5-20250929",
+          "costUSD": 0.03748107,
+          "tokens": 29303
+        },
+        {
+          "t": 1795767076542,
+          "model": "claude-sonnet-4-5-20250929",
+          "costUSD": 0.01494504,
+          "tokens": 29578
+        },
+        {
+          "t": 1795767080271,
+          "model": "claude-sonnet-4-5-20250929",
+          "costUSD": 0.01378113,
+          "tokens": 29844
+        },
+        {
+          "t": 1795767103002,
+          "model": "claude-sonnet-4-5-20250929",
+          "costUSD": 0.01716825,
+          "tokens": 30109
+        },
+        {
+          "t": 1795767104862,
+          "model": "claude-sonnet-4-5-20250929",
+          "costUSD": 0.01419957,
+          "tokens": 30218
+        },
+        {
+          "t": 1795767106598,
+          "model": "claude-sonnet-4-5-20250929",
+          "costUSD": 0.01104411,
+          "tokens": 30273
+        },
+        {
+          "t": 1795767122001,
+          "model": "claude-sonnet-4-5-20250929",
+          "costUSD": 0.01609707,
+          "tokens": 30573
+        },
+        {
+          "t": 1795767172600,
+          "model": "claude-sonnet-4-5-20250929",
+          "costUSD": 0.02035737,
+          "tokens": 31102
+        },
+        {
+          "t": 1795767193112,
+          "model": "claude-sonnet-4-5-20250929",
+          "costUSD": 0.01532817,
+          "tokens": 31194
+        },
+        {
+          "t": 1795767203082,
+          "model": "claude-sonnet-4-5-20250929",
+          "costUSD": 0.01461504,
+          "tokens": 31368
+        },
+        {
+          "t": 1795767241725,
+          "model": "claude-sonnet-4-5-20250929",
+          "costUSD": 0.01542255,
+          "tokens": 31635
+        }
+      ],
+      "routedTurnsPct": 0,
+      "skillInvocations": [],
+      "agentInvocations": [],
+      "commandInvocations": [],
+      "sessionSource": "Pure chat"
+    }
+  ]
+}

@@ -1,0 +1,584 @@
+# Data Model
+
+**Feature**: Calendar Spread Advisor System  
+**Date**: 2026-11-27  
+**Status**: Phase 1 Complete
+
+## Overview
+
+This document defines the core entities, their fields, relationships, and validation rules for the Calendar Spread Advisor system. All entities are implemented as Python dataclasses for type safety and immutability where appropriate.
+
+---
+
+## Entity Diagram
+
+```
+┌─────────────────────┐
+│  MarketDataSnapshot │
+│                     ��
+│  - symbol           │
+│  - spot_price       │
+│  - iv_percentile    │
+│  - volume           │
+│  - open_interest    │
+│  - timestamp        │
+└──────────┬──────────┘
+           │
+           │ analyzed by
+           ↓
+┌─────────────────────┐
+│   MarketRegime      │
+│                     │
+│  - classification   │
+│  - confidence       │
+│  - analysis_date    │
+│  - indicators       │
+└──────────┬──────────┘
+           │
+           │ influences
+           ↓
+┌─────────────────────┐         ┌──────────────────────┐
+│ CalendarSpreadPos   │◄────────│  PositionLeg         │
+│                     │ has 2   │                      │
+│  - position_id      │         │  - option_type       │
+│  - symbol           │         │  - strike            │
+│  - entry_date       │         │  - expiry_date       │
+│  - entry_price      │         │  - quantity          │
+│  - current_pnl      │         │  - greeks            │
+│  - status           │         │  - current_price     │
+└──────────┬──────────┘         └──────────────────────┘
+           │
+           │ generates
+           ↓
+┌─────────────────────┐
+│  Recommendation     │
+│                     │
+│  - rec_type         │
+│  - priority         │
+│  - action           │
+│  - rationale        │
+│  - position_ref     │
+└──────────┬──────────┘
+           │
+           │ creates
+           ↓
+┌─────────────────────┐
+│   AlertRecord       │
+│                     │
+│  - alert_id         │
+│  - content_hash     │
+│  - timestamp        │
+│  - sent             │
+│  - position_id      │
+└─────────────────────┘
+```
+
+---
+
+## E1: MarketDataSnapshot
+
+Represents real-time market conditions at a specific point in time.
+
+### Fields
+
+| Field | Type | Required | Description | Validation |
+|-------|------|----------|-------------|------------|
+| `symbol` | str | Yes | Symbol identifier (NIFTY, BANKNIFTY) | Must be in monitored symbols list |
+| `spot_price` | float | Yes | Current spot price | > 0 |
+| `iv_percentile` | float | Yes | Implied volatility percentile (0-100) | 0 ≤ value ≤ 100 |
+| `volume` | int | Yes | Trading volume | ≥ 0 |
+| `open_interest` | int | Yes | Total open interest | ≥ 0 |
+| `timestamp` | datetime | Yes | Data capture time (IST) | Within market hours |
+| `bid_price` | float | No | Best bid price | > 0 if present |
+| `ask_price` | float | No | Best ask price | > 0 if present |
+| `last_traded_price` | float | No | LTP | > 0 if present |
+
+### Business Rules
+- Data must be fetched during market hours (9:15 AM - 3:30 PM IST)
+- Stale data (>5 minutes old) should trigger warning
+- IV percentile calculated from historical IV data (20-day lookback)
+
+### Source
+- Fetched from Kite Connect API via `kite.quote()` and `kite.ltp()`
+
+### Example
+```python
+@dataclass(frozen=True)
+class MarketDataSnapshot:
+    symbol: str
+    spot_price: float
+    iv_percentile: float
+    volume: int
+    open_interest: int
+    timestamp: datetime
+    bid_price: Optional[float] = None
+    ask_price: Optional[float] = None
+    last_traded_price: Optional[float] = None
+    
+    def __post_init__(self):
+        if self.spot_price <= 0:
+            raise ValueError("spot_price must be positive")
+        if not 0 <= self.iv_percentile <= 100:
+            raise ValueError("iv_percentile must be between 0 and 100")
+```
+
+---
+
+## E2: MarketRegime
+
+Classification of current market state derived from market data analysis.
+
+### Fields
+
+| Field | Type | Required | Description | Validation |
+|-------|------|----------|-------------|------------|
+| `classification` | Enum | Yes | Regime type | One of: TRENDING_BULL, TRENDING_BEAR, SIDEWAYS, HIGH_VOLATILITY |
+| `confidence` | float | Yes | Classification confidence (0-1) | 0 ≤ value ≤ 1 |
+| `analysis_date` | datetime | Yes | When analysis was performed | Must be recent |
+| `indicators` | dict | Yes | Supporting indicators | Contains: trend_days, iv_spike, price_range |
+| `llm_rationale` | str | No | LLM-generated explanation | Max 500 chars |
+
+### Classification Logic
+
+#### TRENDING_BULL
+- Spot price up >1% for 3+ consecutive days
+- IV percentile <60
+- Rising volume
+
+#### TRENDING_BEAR
+- Spot price down >1% for 3+ consecutive days
+- IV percentile variable
+- Increasing put OI
+
+#### SIDEWAYS
+- Price range <1.5% over 5 days
+- IV percentile <40
+- Stable volume
+
+#### HIGH_VOLATILITY
+- IV spike >20% from average
+- Large intraday moves (>2%)
+- Elevated volume
+
+### Source
+- Generated by Market Research Agent (LLM-based analysis)
+- Cached for 30 minutes to reduce LLM costs
+
+### Example
+```python
+class RegimeType(Enum):
+    TRENDING_BULL = "trending_bull"
+    TRENDING_BEAR = "trending_bear"
+    SIDEWAYS = "sideways"
+    HIGH_VOLATILITY = "high_volatility"
+
+@dataclass(frozen=True)
+class MarketRegime:
+    classification: RegimeType
+    confidence: float
+    analysis_date: datetime
+    indicators: Dict[str, Any]  # {trend_days: 5, iv_spike: 15.2, price_range: 1.2}
+    llm_rationale: Optional[str] = None
+```
+
+---
+
+## E3: PositionLeg
+
+Represents a single option leg within a calendar spread position.
+
+### Fields
+
+| Field | Type | Required | Description | Validation |
+|-------|------|----------|-------------|------------|
+| `option_type` | Enum | Yes | CE (Call) or PE (Put) | One of: CE, PE |
+| `strike` | float | Yes | Strike price | > 0 |
+| `expiry_date` | date | Yes | Option expiry date | Future date |
+| `quantity` | int | Yes | Number of contracts | > 0 |
+| `entry_price` | float | Yes | Price at entry | > 0 |
+| `current_price` | float | Yes | Current market price | > 0 |
+| `greeks` | dict | Yes | Option Greeks | Contains: delta, theta, vega, gamma |
+| `leg_type` | Enum | Yes | FRONT or BACK | One of: FRONT, BACK |
+
+### Greeks Structure
+```python
+{
+    "delta": float,   # 0 to 1 for calls, -1 to 0 for puts
+    "theta": float,   # Time decay (negative)
+    "vega": float,    # IV sensitivity (positive)
+    "gamma": float,   # Delta change rate
+}
+```
+
+### Business Rules
+- Front leg expiry must be 1-30 days from entry
+- Back leg expiry must be 31-65 days from entry
+- Both legs must have same strike (calendar spread requirement)
+- Both legs must be same option type (both CE or both PE)
+
+### Example
+```python
+class OptionType(Enum):
+    CE = "call"
+    PE = "put"
+
+class LegType(Enum):
+    FRONT = "front"
+    BACK = "back"
+
+@dataclass
+class PositionLeg:
+    option_type: OptionType
+    strike: float
+    expiry_date: date
+    quantity: int
+    entry_price: float
+    current_price: float
+    greeks: Dict[str, float]
+    leg_type: LegType
+    
+    @property
+    def days_to_expiry(self) -> int:
+        return (self.expiry_date - date.today()).days
+    
+    @property
+    def pnl(self) -> float:
+        return (self.current_price - self.entry_price) * self.quantity
+```
+
+---
+
+## E4: CalendarSpreadPosition
+
+A complete calendar spread position with two legs (front and back).
+
+### Fields
+
+| Field | Type | Required | Description | Validation |
+|-------|------|----------|-------------|------------|
+| `position_id` | str | Yes | Unique identifier | Format: {symbol}-{strike}{type}-{front_expiry}-{back_expiry} |
+| `symbol` | str | Yes | Underlying symbol | NIFTY or BANKNIFTY |
+| `front_leg` | PositionLeg | Yes | Nearer expiry leg | Expiry 1-30 days |
+| `back_leg` | PositionLeg | Yes | Farther expiry leg | Expiry 31-65 days |
+| `entry_date` | datetime | Yes | Position entry timestamp | Past date |
+| `entry_spot_price` | float | Yes | Spot price at entry | > 0 |
+| `status` | Enum | Yes | Position status | One of: ACTIVE, CLOSED, EXPIRED |
+| `entry_notes` | str | No | Entry rationale | Max 500 chars |
+
+### Computed Properties
+
+| Property | Type | Description | Calculation |
+|----------|------|-------------|-------------|
+| `current_pnl` | float | Total P&L | front_leg.pnl + back_leg.pnl |
+| `current_pnl_pct` | float | P&L percentage | (current_pnl / entry_price) * 100 |
+| `net_greeks` | dict | Combined Greeks | Sum of front and back leg Greeks |
+| `spot_move_pct` | float | Spot movement from entry | ((current_spot - entry_spot) / entry_spot) * 100 |
+| `days_held` | int | Days position has been open | (now - entry_date).days |
+
+### Business Rules
+- Both legs must have same strike
+- Both legs must have same option type
+- Back leg expiry > Front leg expiry
+- Cannot have negative quantity
+- Status transitions: ACTIVE → CLOSED or EXPIRED (one-way)
+
+### Example
+```python
+class PositionStatus(Enum):
+    ACTIVE = "active"
+    CLOSED = "closed"
+    EXPIRED = "expired"
+
+@dataclass
+class CalendarSpreadPosition:
+    position_id: str
+    symbol: str
+    front_leg: PositionLeg
+    back_leg: PositionLeg
+    entry_date: datetime
+    entry_spot_price: float
+    status: PositionStatus
+    entry_notes: Optional[str] = None
+    
+    def __post_init__(self):
+        # Validate calendar spread invariants
+        if self.front_leg.strike != self.back_leg.strike:
+            raise ValueError("Calendar spread must have same strike")
+        if self.front_leg.option_type != self.back_leg.option_type:
+            raise ValueError("Calendar spread must have same option type")
+        if self.back_leg.expiry_date <= self.front_leg.expiry_date:
+            raise ValueError("Back leg must expire after front leg")
+    
+    @property
+    def current_pnl(self) -> float:
+        return self.front_leg.pnl + self.back_leg.pnl
+    
+    @property
+    def current_pnl_pct(self) -> float:
+        entry_price = self.front_leg.entry_price + self.back_leg.entry_price
+        return (self.current_pnl / entry_price) * 100 if entry_price > 0 else 0.0
+    
+    @property
+    def net_greeks(self) -> Dict[str, float]:
+        return {
+            'delta': self.front_leg.greeks['delta'] + self.back_leg.greeks['delta'],
+            'theta': self.front_leg.greeks['theta'] + self.back_leg.greeks['theta'],
+            'vega': self.front_leg.greeks['vega'] + self.back_leg.greeks['vega'],
+            'gamma': self.front_leg.greeks['gamma'] + self.back_leg.greeks['gamma'],
+        }
+```
+
+---
+
+## E5: Recommendation
+
+A suggested trading action (entry or adjustment).
+
+### Fields
+
+| Field | Type | Required | Description | Validation |
+|-------|------|----------|-------------|------------|
+| `rec_type` | Enum | Yes | Recommendation type | One of: ENTRY, ADJUSTMENT |
+| `priority` | Enum | Yes | Alert priority | One of: CRITICAL, WARNING, INFO |
+| `action` | str | Yes | Specific action | e.g., "exit_position", "take_profit", "roll_strikes" |
+| `rationale` | str | Yes | LLM-generated reason | Min 50 chars |
+| `symbol` | str | Yes | Symbol | NIFTY or BANKNIFTY |
+| `position_ref` | str | No | Position ID (if adjustment) | Required for ADJUSTMENT type |
+| `suggested_entry` | dict | No | Entry details (if entry signal) | Required for ENTRY type |
+| `trigger` | str | No | What triggered this | e.g., "stop_loss", "profit_target" |
+| `timestamp` | datetime | Yes | When generated | Recent |
+
+### Entry Signal Structure
+```python
+# suggested_entry for ENTRY recommendations
+{
+    "strike": float,
+    "front_expiry": date,
+    "back_expiry": date,
+    "option_type": "CE" | "PE",
+    "position_size": int,
+    "risk_reward_ratio": float,
+    "entry_conditions": {
+        "current_iv_percentile": float,
+        "regime": str,
+        "liquidity_check": bool
+    }
+}
+```
+
+### Business Rules
+- CRITICAL priority: Immediate action required (stop loss, large loss)
+- WARNING priority: Review recommended (profit target, spot move)
+- INFO priority: Informational (daily summary, no urgency)
+- Rationale must explain WHY action is recommended
+- For adjustments, position_ref must reference existing position
+
+### Example
+```python
+class RecommendationType(Enum):
+    ENTRY = "entry"
+    ADJUSTMENT = "adjustment"
+
+class Priority(Enum):
+    CRITICAL = "critical"
+    WARNING = "warning"
+    INFO = "info"
+
+@dataclass
+class Recommendation:
+    rec_type: RecommendationType
+    priority: Priority
+    action: str
+    rationale: str
+    symbol: str
+    timestamp: datetime
+    position_ref: Optional[str] = None
+    suggested_entry: Optional[Dict[str, Any]] = None
+    trigger: Optional[str] = None
+    
+    def __post_init__(self):
+        if self.rec_type == RecommendationType.ADJUSTMENT and not self.position_ref:
+            raise ValueError("Adjustment recommendations require position_ref")
+        if self.rec_type == RecommendationType.ENTRY and not self.suggested_entry:
+            raise ValueError("Entry recommendations require suggested_entry")
+        if len(self.rationale) < 50:
+            raise ValueError("Rationale must be at least 50 characters")
+```
+
+---
+
+## E6: AlertRecord
+
+Historical record of sent alerts for deduplication.
+
+### Fields
+
+| Field | Type | Required | Description | Validation |
+|-------|------|----------|-------------|------------|
+| `alert_id` | str | Yes | Unique alert identifier | UUID format |
+| `content_hash` | str | Yes | SHA256 hash of alert content | 64 hex chars |
+| `timestamp` | datetime | Yes | When alert was sent | Past date |
+| `sent` | bool | Yes | Whether successfully sent | Default: false |
+| `position_id` | str | No | Related position | If applicable |
+| `alert_type` | str | Yes | Type of alert | e.g., "stop_loss", "entry_signal" |
+| `trigger_value` | float | No | Trigger threshold value | e.g., -50.5 for stop loss |
+| `purge_date` | date | Yes | When to remove from history | Typically end of trading day |
+
+### Business Rules
+- Purge all alerts at market close (3:30 PM IST)
+- Duplicate detection: Same content_hash within same trading day
+- Material change threshold: >5% profit increase, >10% loss increase, >1% spot move
+- Max alerts per position per day: 5 (prevent spam)
+
+### Content Hash Calculation
+```python
+import hashlib
+import json
+
+def calculate_content_hash(recommendation: Recommendation) -> str:
+    """Generate deterministic hash for deduplication"""
+    fingerprint = {
+        "position_id": recommendation.position_ref,
+        "alert_type": recommendation.trigger,
+        "action": recommendation.action,
+        "trigger_threshold": extract_threshold(recommendation.rationale)
+    }
+    content = json.dumps(fingerprint, sort_keys=True)
+    return hashlib.sha256(content.encode()).hexdigest()
+```
+
+### Example
+```python
+@dataclass
+class AlertRecord:
+    alert_id: str
+    content_hash: str
+    timestamp: datetime
+    sent: bool
+    alert_type: str
+    purge_date: date
+    position_id: Optional[str] = None
+    trigger_value: Optional[float] = None
+    
+    @classmethod
+    def from_recommendation(cls, rec: Recommendation) -> 'AlertRecord':
+        return cls(
+            alert_id=str(uuid.uuid4()),
+            content_hash=calculate_content_hash(rec),
+            timestamp=datetime.now(),
+            sent=False,
+            alert_type=rec.trigger or "general",
+            purge_date=date.today(),
+            position_id=rec.position_ref,
+            trigger_value=extract_trigger_value(rec)
+        )
+```
+
+---
+
+## State Persistence
+
+### File: `state/last_alerts.json`
+
+```json
+{
+  "alerts": [
+    {
+      "alert_id": "550e8400-e29b-41d4-a716-446655440000",
+      "content_hash": "a3f5e9...",
+      "timestamp": "2026-11-27T10:30:15",
+      "sent": true,
+      "position_id": "NIFTY-22000CE-20261210-22000CE-20270110",
+      "alert_type": "stop_loss",
+      "trigger_value": -50.5,
+      "purge_date": "2026-11-27"
+    }
+  ],
+  "last_purge": "2026-11-27T15:30:00",
+  "schema_version": "1.0"
+}
+```
+
+### File: `config/settings.yaml`
+
+```yaml
+system:
+  run_interval_minutes: 15
+  market_hours:
+    start: "09:15"
+    end: "15:30"
+    timezone: "Asia/Kolkata"
+
+trading_rules:
+  entry:
+    front_leg_days_min: 1
+    front_leg_days_max: 30
+    back_leg_days_min: 31
+    back_leg_days_max: 65
+    iv_percentile_max: 50
+    min_open_interest: 1000
+    min_volume: 500
+    min_risk_reward: 2.0
+  
+  exit:
+    profit_target_pct: 30.0
+    stop_loss_pct: -50.0
+    spot_move_threshold_pct: 2.5
+    iv_spike_threshold_pct: 20.0
+
+monitoring:
+  symbols:
+    - NIFTY
+    - BANKNIFTY
+  max_concurrent_positions: 10
+  
+email:
+  smtp_host: "smtp.gmail.com"
+  smtp_port: 587
+  use_tls: true
+  from_address: "${SMTP_USER}"
+  to_addresses:
+    - "${ALERT_RECIPIENT}"
+
+llm:
+  provider: "anthropic"
+  model: "claude-sonnet-4"
+  max_tokens: 2000
+  temperature: 0.3
+  
+logging:
+  level: "INFO"
+  format: "json"
+  rotation: "daily"
+  retention_days: 7
+```
+
+---
+
+## Validation Summary
+
+| Entity | Key Validations |
+|--------|----------------|
+| MarketDataSnapshot | Positive prices, IV 0-100, within market hours |
+| MarketRegime | Valid classification, confidence 0-1 |
+| PositionLeg | Positive quantities/prices, valid expiry ranges |
+| CalendarSpreadPosition | Same strike/type, back > front expiry, valid status transitions |
+| Recommendation | Min rationale length, type-specific required fields |
+| AlertRecord | Valid UUID, 64-char hash, future purge date |
+
+---
+
+## Relationships
+
+```
+MarketDataSnapshot --analyzes--> MarketRegime
+MarketRegime --influences--> Recommendation (Entry)
+CalendarSpreadPosition --triggers--> Recommendation (Adjustment)
+Recommendation --creates--> AlertRecord
+```
+
+---
+
+## Next: Agent Contracts
+
+Proceed to defining agent interface contracts based on these entities.

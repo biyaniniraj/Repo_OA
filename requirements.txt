@@ -1,0 +1,17 @@
+# Core Dependencies
+# NOTE: kiteconnect SDK NOT used - using Kite MCP instead
+# kiteconnect>=5.2.0  # REMOVED - not needed with MCP
+py-vollib==1.0.1
+scipy>=1.11.0  # For Greeks calculation (Black-Scholes)
+anthropic>=0.39.0
+PyYAML>=6.0
+APScheduler>=3.10.0
+
+# Testing
+pytest>=8.0.0
+pytest-mock>=3.14.0
+
+# Utilities
+python-dateutil>=2.9.0
+pytz>=2024.0
+pydantic>=2.0.0

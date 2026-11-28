@@ -1,0 +1,70 @@
+# Calendar Spread Advisor - Trading Rules Configuration
+# Based on constitution.md v1.3.0
+
+entry_criteria:
+  front_leg:
+    min_days_to_expiry: 15
+    max_days_to_expiry: 30
+  back_leg:
+    min_days_to_expiry: 31
+    max_days_to_expiry: 65
+
+  # Both legs must have same strike and option type
+  same_strike_required: true
+  same_option_type_required: true
+
+  # Liquidity filters
+  min_open_interest: 1000
+  min_volume: 500
+
+  # Volatility constraint
+  max_iv_percentile: 50
+
+  # Risk management
+  min_risk_reward_ratio: 2.0
+
+adjustment_triggers:
+  profit_target:
+    threshold_pct: 30.0
+    priority: "WARNING"
+    action: "take_profit"
+
+  stop_loss:
+    threshold_pct: -50.0
+    priority: "CRITICAL"
+    action: "exit_position"
+
+  spot_movement:
+    threshold_pct: 2.5
+    priority: "WARNING"
+    action: "review_position"
+
+  iv_spike:
+    threshold_pct: 20.0
+    priority: "INFO"
+    action: "monitor_closely"
+
+position_management:
+  max_concurrent_positions: 5
+  max_exposure_per_symbol_pct: 30.0
+
+symbols:
+  primary:
+    - "NIFTY"
+    - "BANKNIFTY"
+  secondary:
+    - "FINNIFTY"
+
+market_regime_preferences:
+  SIDEWAYS:
+    favorability: "HIGH"
+    rationale: "Optimal for time decay capture"
+  TRENDING_BULL:
+    favorability: "MEDIUM"
+    rationale: "Use CE spreads, monitor delta carefully"
+  TRENDING_BEAR:
+    favorability: "MEDIUM"
+    rationale: "Use PE spreads, monitor delta carefully"
+  HIGH_VOLATILITY:
+    favorability: "LOW"
+    rationale: "Wide bid-ask spreads, unpredictable decay"
