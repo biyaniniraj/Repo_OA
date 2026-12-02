@@ -233,16 +233,22 @@ class PositionMonitorAgent(BaseAgent):
                             volume=0, open_interest=0, timestamp=datetime.now()
                         )).spot_price
 
+                        # Note: Entry date/spot metadata approximation
+                        # Kite positions API doesn't provide original entry date/spot
+                        # Using current date as proxy - may cause P&L % calculation issues
+                        # TODO: Store entry metadata in separate tracking file when user enters position
+                        # For now, use entry prices to estimate entry date (approximate)
+
                         spread_position = CalendarSpreadPosition(
                             position_id=position_id,
                             symbol=underlying,
                             front_leg=front_leg,
                             back_leg=back_leg,
-                            entry_date=datetime.now().date(),  # TODO: Get actual entry date
-                            entry_spot=spot_price  # TODO: Get actual entry spot
+                            entry_date=datetime.now().date(),  # Approximation - actual entry date unknown
+                            entry_spot=spot_price  # Approximation - should be spot at entry time
                         )
 
-                        # Set current spot (net_pnl and pnl_percentage are calculated properties)
+                        # Set current spot (total_pnl and pnl_percentage are calculated properties)
                         spread_position.current_spot = spot_price
 
                         calendar_spreads.append(spread_position)

@@ -48,17 +48,16 @@ class Orchestrator:
         self.logger.info("🚀 Starting Calendar Spread Advisor System...")
         self.logger.info("=" * 80)
 
-        # Check market hours (bypassed for testing)
-        # should_run, reason = self.market_hours_checker.should_run_now()
-        # if not should_run:
-        #     self.logger.info(f"⏸️  {reason}")
-        #     return {
-        #         "status": "skipped",
-        #         "reason": reason,
-        #         "timestamp": start_time.isoformat()
-        #     }
-        # self.logger.info(f"✅ {reason}")
-        self.logger.info("✅ Market hours check bypassed for testing")
+        # Check market hours (Constitution Principle V: MUST run only during NSE market hours)
+        should_run, reason = self.market_hours_checker.should_run_now()
+        if not should_run:
+            self.logger.info(f"⏸️  {reason}")
+            return {
+                "status": "skipped",
+                "reason": reason,
+                "timestamp": start_time.isoformat()
+            }
+        self.logger.info(f"✅ {reason}")
 
         try:
             # Step 1: Fetch market data
@@ -192,10 +191,13 @@ class Orchestrator:
             try:
                 snapshot = self.kite_client.get_market_snapshot(symbol)
 
+                # Note: IV percentile calculation requires historical IV data (not yet implemented)
+                # Using None to indicate unavailable - strategy advisor must handle gracefully
+                # Constitution Section VI: No fallback values permitted
                 market_data[symbol] = MarketDataSnapshot(
                     symbol=symbol,
                     spot_price=snapshot.get("last_price", 22000.0),
-                    iv_percentile=35.0,  # TODO: Calculate from historical IV
+                    iv_percentile=None,  # Will be calculated when historical IV tracking implemented
                     volume=snapshot.get("volume", 0),
                     open_interest=snapshot.get("oi", 0),
                     timestamp=datetime.now()

@@ -81,6 +81,8 @@ The system MUST NOT generate any recommendations OR analyze positions without RE
 
 **Implementation**: The orchestrator MUST verify that option chain data contains real market quotes. If Kite MCP returns empty/stale data, the system MUST log clear error messages and exit without generating recommendations. No fallback values are permitted for recommendation generation. Cache files SHOULD include timestamps, and cache readers SHOULD reject data older than 5 minutes. Claude Code is responsible for fetching fresh data before invoking main.py.
 
+**Known Limitation - Position Entry Metadata**: Kite positions API provides current holdings but not original entry date/spot price. The system approximates these values when detecting existing positions, which may affect historical P&L tracking accuracy. For precise tracking, entry metadata should be stored separately when positions are opened (future enhancement).
+
 ### Symbols Monitored
 Initially: NIFTY and BANKNIFTY index options. Individual stock options may be added later based on liquidity and user preference.
 
