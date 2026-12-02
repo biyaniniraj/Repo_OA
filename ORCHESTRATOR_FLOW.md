@@ -4,8 +4,53 @@
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
-│                         USER RUNS COMMAND                            │
-│                      python3 main.py                                 │
+│                    USER INVOKES SYSTEM (CORRECT WAY)                 │
+│          "Claude Code, run calendar spread analysis"                 │
+└───────────────────────────────┬─────────────────────────────────────┘
+                                │
+                                ▼
+┌─────────────────────────────────────────────────────────────────────┐
+│                 CLAUDE CODE FETCHES FRESH DATA                       │
+│           ⚠️ CONSTITUTIONAL REQUIREMENT v1.6.0 ⚠️                    │
+└───────────────────────────────┬─────────────────────────────────────┘
+                                │
+        ┌───────────────────────┼───────────────────────┐
+        │                       │                       │
+        ▼                       ▼                       ▼
+┌──────────────────┐  ┌──────────────────┐  ┌──────────────────┐
+│ Fetch Spot Price │  │ Fetch Positions  │  │ Fetch Option     │
+│ NSE:NIFTY 50     │  │ (if any exist)   │  │ Quotes           │
+└────────┬─────────┘  └────────┬─────────┘  └────────┬─────────┘
+         │                     │                      │
+         ▼                     ▼                      ▼
+┌────────────────────────────────────────────────────────────────┐
+│ mcp__kite__market(mode=quote)                                  │
+│ Returns: {last_price, volume, oi, iv, timestamp}               │
+└────────┬───────────────────────────────────────────────────────┘
+         │
+         ▼
+┌────────────────────────────────────────────────────────────────┐
+│ STRIKE CALCULATION (Spec: Strike Selection Algorithm)          │
+│ 1. Spot: <CURRENT_SPOT_PRICE>                                 │
+│ 2. ATM: round(spot/50)*50                                      │
+│ 3. Range: ATM ± 500 points                                     │
+│ 4. Steps: 100-point increments                                 │
+│ 5. Result: 11 strikes covering ±500 from ATM                   │
+└────────┬───────────────────────────────────────────────────────┘
+         │
+         ▼
+┌────────────────────────────────────────────────────────────────┐
+│ CACHE FRESH DATA (< 5 seconds old)                             │
+│ - data/mcp_cache/market_data.json (spot prices)                │
+│ - data/mcp_cache/quotes.json (option strikes with OI/Volume)   │
+│ - data/mcp_cache/positions.json (current positions)            │
+│ Each file includes ISO timestamp: "YYYY-MM-DDTHH:MM:SS"        │
+└────────┬───────────────────────────────────────────────────────┘
+         │
+         ▼
+┌─────────────────────────────────────────────────────────────────────┐
+│                      NOW: python3 main.py                            │
+│               (reads fresh cache < 5 seconds old)                    │
 └───────────────────────────────┬─────────────────────────────────────┘
                                 │
                                 ▼
@@ -90,7 +135,7 @@
                             ▼
 
 ┌─────────────────────────────────────────────────────────────────────┐
-│              STEP 1: FETCH MARKET DATA                               │
+│              STEP 1: READ MARKET DATA (from fresh cache)             │
 │                self._fetch_market_data()                             │
 └─────────────────────────────────────────────────────────────────────┘
                                 │
@@ -102,23 +147,26 @@
              │                               │
              ▼                               ▼
     ┌────────────────────────┐      ┌────────────────────────┐
-    │ KiteClient             │      │ KiteClient             │
+    │ KiteMCPClient          │      │ KiteMCPClient          │
     │  .get_market_snapshot()│      │  .get_market_snapshot()│
     └────────┬───────────────┘      └────────┬───────────────┘
              │                               │
-             ├─► Kite API: quote("NSE:NIFTY 50")
-             │   Returns: {last_price, volume, oi}
+             ├─► Read from cache: data/mcp_cache/market_data.json
+             │   (Claude Code fetched <5 seconds ago)
+             │   
+             ├─► Validate cache age < 300 seconds
+             │   If older → Log warning
              │
              ▼
     ┌────────────────────────────────────────────────────┐
     │ CREATE OBJECT: MarketDataSnapshot                  │
     ├────────────────────────────────────────────────────┤
     │  - symbol: "NIFTY"                                 │
-    │  - spot_price: 22000.0                             │
-    │  - iv_percentile: 35.0                             │
-    │  - volume: 1500000                                 │
-    │  - open_interest: 8000000                          │
-    │  - timestamp: 2026-11-27 10:30:00                  │
+    │  - spot_price: <CURRENT_PRICE>                     │
+    │  - iv_percentile: <CALCULATED_IV_PERCENTILE>       │
+    │  - volume: <CURRENT_VOLUME>                        │
+    │  - open_interest: <CURRENT_OI>                     │
+    │  - timestamp: <CURRENT_TIMESTAMP>                  │
     └────────────────────────────────────────────────────┘
                             │
                             ▼
@@ -219,12 +267,20 @@
                                 │
                                 ▼
                     ┌───────────────────────┐
-                    │ KiteClient            │
+                    │ KiteMCPClient         │
                     │  .get_positions()     │
                     └───────┬───────────────┘
                             │
-                            ├─► Kite API: positions()
+                            ├─► Read from cache: data/mcp_cache/positions.json
+                            │   (Claude Code fetched LIVE positions <5s ago)
                             │   Returns: [{tradingsymbol, quantity, ...}]
+                            │
+                            ├─► If positions exist: Fetch LIVE quotes for
+                            │   position instruments (for P&L calculation)
+                            │   Read from: data/mcp_cache/quotes.json
+                            │   
+                            ├─► ⚠️ CRITICAL: Use CURRENT prices for P&L
+                            │   (not stale cache from previous runs)
                             │
                             ▼
                     ┌───────────────────────┐
@@ -269,17 +325,26 @@
 │  options_chain()      │       │
 └───────┬───────────────┘       │
         │                       │
-        ├─► KiteClient          │
-        │   Get all strikes     │
-        │   (TODO: mock data)   │
-        │                       │
+        ├─► Calculate strikes using algorithm:
+        │   spot → ATM → ±500 range → 100-point steps
+        │   Result: 11 strikes (ATM-500, ATM-400, ..., ATM+500)
+        │
+        ├─► KiteMCPClient.get_quote(instruments)
+        │   Read from: data/mcp_cache/quotes.json
+        │   
+        ├─► Validate: strikes match what Claude Code cached
+        │   If mismatch → ABORT with error
+        │
+        ├─► Validate: real OI/Volume (not zeros)
+        │   If all zeros → ABORT (fake data)
+        │
         ▼                       │
 ┌─────────────────────────────────────┐
 │ Returns: Dict[float, Dict]          │
 │ {                                   │
-│   21500.0: {oi:5000, volume:2000},  │
-│   22000.0: {oi:12000, volume:5000}, │
-│   22500.0: {oi:8000, volume:3000}   │
+│   <STRIKE_1>: {oi:<OI>, volume:<V>},│
+│   <STRIKE_2>: {oi:<OI>, volume:<V>},│
+│   ...  (11 strikes total)           │
 │ }                                   │
 └───────┬─────────────────────────────┘
         │
@@ -289,9 +354,9 @@
 │  ._filter_options_by_liquidity()    │
 └───────┬─────────────────────────────┘
         │
-        ├─► Filter: OI > 1000
-        ├─► Filter: Volume > 500
-        │   Only 22000 strike passes
+        ├─► Filter: OI > min_threshold
+        ├─► Filter: Volume > min_threshold
+        │   Only liquid strikes pass
         │
         ▼
 ┌─────────────────────────────────────┐
@@ -322,7 +387,7 @@
 │ Parse LLM Response                                      │
 │ {                                                       │
 │   "recommendations": [                                  │
-│     {strike: 22000, option_type: "CE", ...}            │
+│     {strike: <STRIKE>, option_type: "CE/PE", ...}      │
 │   ]                                                     │
 │ }                                                       │
 └───────┬─────────────────────────────────────────────────┘
@@ -334,19 +399,19 @@
 │ For each recommendation:                                │
 │                                                         │
 │ 1. CREATE: SuggestedEntry object                       │
-│    ├─ strike: 22000.0                                  │
-│    ├─ option_type: OptionType.CE                       │
-│    ├─ front_expiry: 2026-12-10 (15 days)               │
-│    ├─ back_expiry: 2027-01-10 (45 days)                │
-│    ├─ position_size_lots: 1                            │
-│    └─ expected_risk_reward: 2.5                        │
+│    ├─ strike: <RECOMMENDED_STRIKE>                     │
+│    ├─ option_type: OptionType.CE or PE                 │
+│    ├─ front_expiry: <DATE_15_30_DAYS>                  │
+│    ├─ back_expiry: <DATE_31_65_DAYS_MONTHLY>           │
+│    ├─ position_size_lots: <CALCULATED_SIZE>            │
+│    └─ expected_risk_reward: <CALCULATED_RATIO>         │
 │                                                         │
 │ 2. CREATE: Recommendation object                       │
 │    ├─ rec_type: RecommendationType.ENTRY               │
 │    ├─ priority: Priority.INFO                          │
-│    ├─ symbol: "NIFTY"                                  │
+│    ├─ symbol: <SYMBOL>                                 │
 │    ├─ action: "ENTER"                                  │
-│    ├─ rationale: "ATM strike offers optimal..."        │
+│    ├─ rationale: <LLM_GENERATED_REASON>                │
 │    └─ suggested_entry: (SuggestedEntry above)          │
 │                                                         │
 └───────┬─────────────────────────────────────────────────┘
@@ -398,7 +463,7 @@
                 ▼
         ┌───────────────────────────────────┐
         │ Returns: List[str]                │
-        │ ["profit_target", "spot_movement"]│
+        │ [<TRIGGERED_CONDITIONS>]          │
         └───────┬───────────────────────────┘
                 │
                 ▼
@@ -436,11 +501,11 @@
         │ CREATE OBJECT: Recommendation                │
         ├──────────────────────────────────────────────┤
         │  - rec_type: RecommendationType.ADJUSTMENT   │
-        │  - priority: Priority.WARNING                │
-        │  - symbol: "NIFTY"                           │
-        │  - action: "TAKE_PROFIT"                     │
-        │  - rationale: "Target profit achieved..."    │
-        │  - position_ref: "NIFTY-22000CE-CAL"         │
+        │  - priority: <CRITICAL/WARNING/INFO>         │
+        │  - symbol: <SYMBOL>                          │
+        │  - action: <RECOMMENDED_ACTION>              │
+        │  - rationale: <LLM_GENERATED_REASON>         │
+        │  - position_ref: <POSITION_IDENTIFIER>       │
         └───────┬──────────────────────────────────────┘
                 │
                 ▼
@@ -527,8 +592,8 @@
         ▼                                       │
 ┌─────────────────────────────────────────────┐ │
 │ Email Sent!                                 │ │
-│  - To: trader@example.com                   │ │
-│  - Subject: [INFO] NIFTY Entry Opportunity  │ │
+│  - To: <CONFIGURED_EMAIL>                   │ │
+│  - Subject: [PRIORITY] <RECOMMENDATION_TITLE>│ │
 │  - Body: Professional formatted email       │ │
 └───────┬─────────────────────────────────────┘ │
         │                                       │
@@ -538,8 +603,8 @@
                 ┌─────────────────────────┐
                 │ Returns: Dict           │
                 │ {                       │
-                │   alerts_sent: 2,       │
-                │   send_failures: 0      │
+                │   alerts_sent: <COUNT>, │
+                │   send_failures: <COUNT>│
                 │ }                       │
                 └───────┬─────────────────┘
                         │
@@ -563,12 +628,12 @@
                 ┌─────────────────────────────────────────┐
                 │ Return execution summary dict:          │
                 │ {                                       │
-                │   "status": "success",                  │
-                │   "timestamp": "2026-11-27T10:30:00",   │
-                │   "elapsed_seconds": 42,                │
-                │   "regime": "SIDEWAYS",                 │
-                │   "recommendations_generated": 2,       │
-                │   "alerts_sent": 2                      │
+                │   "status": "success/failure",          │
+                │   "timestamp": <EXECUTION_TIMESTAMP>,   │
+                │   "elapsed_seconds": <DURATION>,        │
+                │   "regime": <DETECTED_REGIME>,          │
+                │   "recommendations_generated": <COUNT>, │
+                │   "alerts_sent": <COUNT>                │
                 │ }                                       │
                 └───────┬─────────────────────────────────┘
                         │
@@ -591,22 +656,22 @@ AGENTS (4):
 UTILITIES (7):
   ✓ ConfigLoader
   ✓ MarketHoursChecker
-  ✓ KiteClient
+  ✓ KiteMCPClient (reads from cache populated by Claude Code)
   ✓ GreeksCalculator
   ✓ EmailSender
   ✓ LLMUsageTracker
   ✓ CircuitBreaker
 
 DATA MODELS (5):
-  ✓ MarketDataSnapshot (2 instances: NIFTY, BANKNIFTY)
-  ✓ MarketRegime (1 instance)
-  ✓ CalendarSpreadPosition (0-N instances)
-  ✓ Recommendation (0-3 instances)
-  ✓ SuggestedEntry (0-3 instances)
+  ✓ MarketDataSnapshot (N instances: one per monitored symbol)
+  ✓ MarketRegime (1 instance per run)
+  ✓ CalendarSpreadPosition (0-N instances: depends on open positions)
+  ✓ Recommendation (0-N instances: depends on market conditions/positions)
+  ✓ SuggestedEntry (0-N instances: attached to entry recommendations)
 
-EXTERNAL SERVICES (2):
+EXTERNAL SERVICES (3):
   ✓ Anthropic API (3-5 calls per run)
-  ✓ Kite Connect API (multiple calls)
+  ✓ Kite MCP Server (Claude Code calls for LIVE data, Python reads cache)
   ✓ SMTP Server (1-3 email sends)
 
 LOGGING & TRACKING:
@@ -620,16 +685,18 @@ LOGGING & TRACKING:
 
 | Step | Component | Approx Time | LLM Cost |
 |------|-----------|-------------|----------|
+| PRE  | Claude Code fetches LIVE data | 10-15s | $0 |
 | 0    | Market hours check | <0.1s | $0 |
-| 1    | Fetch market data | 1-2s | $0 |
-| 2    | Fetch historical | 1-2s | $0 |
-| 3    | Analyze regime | 2-3s | $0.0075 |
-| 4    | Fetch positions | 1-2s | $0 |
-| 5A   | Entry signals | 3-5s | $0.011 |
+| 1    | Read market data (cache) | <0.1s | $0 |
+| 2    | Read historical (cache) | <0.1s | $0 |
+| 3    | Analyze regime | 12-15s | $0.0075 |
+| 4    | Read positions (cache) | <0.1s | $0 |
+| 5A   | Entry signals | 25-30s | $0.011 |
 | 5B   | Adjustments | 2-3s | $0.008 |
-| 6    | Email alerts | 2-3s | $0.005 |
+| 6    | Email alerts | 3-5s | $0.005 |
 | 7    | Return summary | <0.1s | $0 |
 |------|-----------|-------------|----------|
-| **Total** | **~15-25s** | **~$0.03** |
+| **Total** | **~45-55s** | **~$0.03** |
 
-Note: Times are estimates for single run with real API calls
+Note: Times include Claude Code pre-fetch (10-15s) + Python execution (35-40s)
+⚠️ Cache age MUST be <300s. Each fresh execution refetches LIVE data.

@@ -9,6 +9,7 @@ from agents.base_agent import BaseAgent
 from models.market_data import MarketDataSnapshot, MarketRegime
 from models.recommendation import Recommendation, RecommendationType, SuggestedEntry
 from models.position import OptionType
+from models.strike_evaluation import StrikeEvaluation
 from utils.email_sender import Priority
 
 
@@ -31,8 +32,10 @@ class StrategyAdvisorAgent(BaseAgent):
         self,
         market_data: MarketDataSnapshot,
         regime: MarketRegime,
-        options_chain: Dict[float, Dict[str, Any]]
-    ) -> List[Recommendation]:
+        options_chain: Dict[float, Dict[str, Any]],
+        front_expiry_date = None,
+        back_expiry_date = None
+    ) -> tuple[List[Recommendation], List[StrikeEvaluation]]:
         """
         Generate entry recommendations when no positions exist.
 
@@ -42,7 +45,7 @@ class StrategyAdvisorAgent(BaseAgent):
             options_chain: Options chain with strike -> quote data
 
         Returns:
-            List of 0-3 entry recommendations
+            Tuple of (recommendations, all_strike_evaluations)
         """
         self.log_info(
             f"Generating entry signals for {market_data.symbol}",
@@ -58,11 +61,11 @@ class StrategyAdvisorAgent(BaseAgent):
             return []
 
         # Build prompt
-        prompt = self._build_entry_prompt(market_data, regime, filtered_options)
+        prompt = self._build_entry_prompt(market_data, regime, filtered_options, front_expiry_date, back_expiry_date)
 
-        # Call LLM
+        # Call LLM (increased max_tokens for detailed evaluation of all strikes)
         with self.usage_tracker.track("entry_signals", self.agent_name) as session:
-            response = self._call_llm(prompt, max_tokens=3000)
+            response = self._call_llm(prompt, max_tokens=6000)
             session.log(
                 response.usage.input_tokens,
                 response.usage.output_tokens,
@@ -70,7 +73,7 @@ class StrategyAdvisorAgent(BaseAgent):
             )
 
         # Parse response
-        recommendations = self._parse_entry_response(response, market_data.symbol)
+        recommendations, strike_evaluations = self._parse_entry_response(response, market_data.symbol)
 
         # Limit to max recommendations
         recommendations = recommendations[:self.max_recommendations]
@@ -79,7 +82,7 @@ class StrategyAdvisorAgent(BaseAgent):
             f"Generated {len(recommendations)} entry recommendations"
         )
 
-        return recommendations
+        return recommendations, strike_evaluations
 
     def _filter_options_by_liquidity(
         self,
@@ -101,7 +104,9 @@ class StrategyAdvisorAgent(BaseAgent):
         self,
         market_data: MarketDataSnapshot,
         regime: MarketRegime,
-        options: Dict[float, Dict[str, Any]]
+        options: Dict[float, Dict[str, Any]],
+        front_expiry_date = None,
+        back_expiry_date = None
     ) -> str:
         """Build LLM prompt for entry signals."""
         # Format options chain
@@ -126,35 +131,57 @@ Liquid Options (filtered by OI > 1000, Volume > 500):
 {options_str}
 
 Constitutional Requirements:
-- Front leg: {entry_criteria['front_leg']['min_days_to_expiry']}-{entry_criteria['front_leg']['max_days_to_expiry']} days to expiry
-- Back leg: {entry_criteria['back_leg']['min_days_to_expiry']}-{entry_criteria['back_leg']['max_days_to_expiry']} days to expiry
+- Front leg: {entry_criteria['front_leg']['min_days_to_expiry']}-{entry_criteria['front_leg']['max_days_to_expiry']} days to expiry (weekly or monthly)
+- Back leg: {entry_criteria['back_leg']['min_days_to_expiry']}-{entry_criteria['back_leg']['max_days_to_expiry']} days to expiry (MUST use monthly expiry - last Thursday of the month)
 - Same strike for both legs
 - Risk/reward ratio > {self.entry_filters.get('min_risk_reward', 2.0)}:1
 - Only enter when conditions are favorable
+- IMPORTANT: Back leg MUST be the monthly expiry (last Thursday) for maximum liquidity and open interest
 
-Your task: Suggest 0-3 calendar spread opportunities.
+Your task:
+1. EVALUATE ALL strikes above with their actual market data values
+2. SELECT exactly 3 calendar spread opportunities ranked by overall assessment
 
-For each recommendation, provide:
-1. Strike price (from liquid options above)
-2. Front leg expiry date (1-30 days from today: {date.today().isoformat()})
-3. Back leg expiry date (31-65 days from today)
-4. Option type (CE or PE)
-5. Position size in lots (typically 1)
-6. Expected risk/reward ratio
-7. Entry rationale (minimum 50 characters explaining why THIS setup NOW)
+For EACH strike in the options chain above, provide:
+- Actual Open Interest (from the data provided above)
+- Actual Volume (from the data provided above)
+- Actual IV (from the data provided above)
+- Expected Risk/Reward ratio for calendar spread at this strike
+- Overall Score (0-10) for ranking purposes only
+- Brief notes on key characteristics
 
-If conditions are NOT favorable (high volatility, trending market against calendar spreads, etc.), return empty recommendations array.
+Then select the top 3 as recommendations.
+
+CRITICAL DATE INSTRUCTIONS - USE THESE EXACT DATES:
+- TODAY'S DATE: {date.today().isoformat()}
+- Front leg expiry: {front_expiry_date.isoformat() if front_expiry_date else 'TBD'}
+- Back leg expiry: {back_expiry_date.isoformat() if back_expiry_date else 'TBD'} (monthly expiry)
+- YOU MUST USE THESE EXACT EXPIRY DATES in your recommendations
+- DO NOT calculate your own dates - use the ones provided above
 
 Respond with JSON:
 {{
+  "strike_evaluations": [
+    {{
+      "strike": 26050.0,
+      "option_type": "CE",
+      "moneyness": "ITM|ATM|OTM",
+      "open_interest": 13000,
+      "volume": 4000,
+      "iv": 0.28,
+      "risk_reward": 2.3,
+      "overall_score": 7.4,
+      "notes": "Brief note on key characteristics"
+    }}
+  ],
   "recommendations": [
     {{
-      "strike": 22000.0,
+      "strike": 26150.0,
       "option_type": "CE",
       "front_expiry": "YYYY-MM-DD",
       "back_expiry": "YYYY-MM-DD",
       "position_size_lots": 1,
-      "expected_risk_reward": 2.5,
+      "expected_risk_reward": 2.8,
       "rationale": "Detailed explanation (minimum 50 characters)"
     }}
   ]
@@ -169,7 +196,6 @@ Respond only with valid JSON."""
         response = self.client.messages.create(
             model=llm_config['model'],
             max_tokens=max_tokens,
-            temperature=llm_config['temperature'],
             messages=[
                 {
                     "role": "user",
@@ -184,24 +210,87 @@ Respond only with valid JSON."""
         self,
         response,
         symbol: str
-    ) -> List[Recommendation]:
-        """Parse LLM response into Recommendation objects."""
+    ) -> tuple[List[Recommendation], List[StrikeEvaluation]]:
+        """Parse LLM response into Recommendation objects and strike evaluations."""
         try:
-            # Extract text
-            text = response.content[0].text
+            # Extract text (skip thinking blocks)
+            text = next((b.text for b in response.content if hasattr(b, "text")), None)
+            if not text:
+                raise ValueError("No text content in response")
+
+            # Strip markdown code fences if present
+            text = text.strip()
+            if text.startswith("```json"):
+                text = text[7:]  # Remove ```json
+            if text.startswith("```"):
+                text = text[3:]  # Remove ```
+            if text.endswith("```"):
+                text = text[:-3]  # Remove trailing ```
+            text = text.strip()
 
             # Parse JSON
             data = json.loads(text)
 
+            # Parse strike evaluations
+            strike_evaluations = []
+            for eval_data in data.get("strike_evaluations", []):
+                try:
+                    evaluation = StrikeEvaluation(
+                        strike=float(eval_data["strike"]),
+                        option_type=eval_data["option_type"],
+                        moneyness=eval_data["moneyness"],
+                        open_interest=int(eval_data["open_interest"]),
+                        volume=int(eval_data["volume"]),
+                        iv=float(eval_data["iv"]),
+                        risk_reward=float(eval_data["risk_reward"]),
+                        overall_score=float(eval_data["overall_score"]),
+                        notes=eval_data.get("notes", "")
+                    )
+                    strike_evaluations.append(evaluation)
+                except (KeyError, ValueError) as e:
+                    self.log_error(f"Failed to parse strike evaluation", e)
+                    continue
+
+            # Sort by overall score and assign ranks
+            strike_evaluations.sort(key=lambda x: x.overall_score, reverse=True)
+            for i, eval in enumerate(strike_evaluations[:3], 1):
+                eval.rank = i
+
+            # Parse recommendations
             recommendations = []
             for rec_data in data.get("recommendations", []):
                 try:
+                    # Parse dates
+                    front_expiry = date.fromisoformat(rec_data["front_expiry"])
+                    back_expiry = date.fromisoformat(rec_data["back_expiry"])
+
+                    # CRITICAL VALIDATION: Ensure dates are in the future, not past
+                    today = date.today()
+                    if front_expiry < today:
+                        self.log_error(f"LLM returned past date for front_expiry: {front_expiry}, today is {today}. SKIPPING this recommendation.")
+                        continue
+                    if back_expiry < today:
+                        self.log_error(f"LLM returned past date for back_expiry: {back_expiry}, today is {today}. SKIPPING this recommendation.")
+                        continue
+
+                    # Validate front leg is within acceptable range (15-30 days)
+                    days_to_front = (front_expiry - today).days
+                    if not (15 <= days_to_front <= 30):
+                        self.log_error(f"Front leg expiry {front_expiry} is {days_to_front} days away (expected 15-30). SKIPPING.")
+                        continue
+
+                    # Validate back leg is within acceptable range (31-65 days)
+                    days_to_back = (back_expiry - today).days
+                    if not (31 <= days_to_back <= 65):
+                        self.log_error(f"Back leg expiry {back_expiry} is {days_to_back} days away (expected 31-65). SKIPPING.")
+                        continue
+
                     # Create SuggestedEntry
                     suggested_entry = SuggestedEntry(
                         strike=float(rec_data["strike"]),
                         option_type=OptionType[rec_data["option_type"]],
-                        front_expiry=date.fromisoformat(rec_data["front_expiry"]),
-                        back_expiry=date.fromisoformat(rec_data["back_expiry"]),
+                        front_expiry=front_expiry,
+                        back_expiry=back_expiry,
                         position_size_lots=int(rec_data["position_size_lots"]),
                         expected_risk_reward=float(rec_data["expected_risk_reward"])
                     )
@@ -222,11 +311,11 @@ Respond only with valid JSON."""
                     self.log_error(f"Failed to parse individual recommendation", e)
                     continue
 
-            return recommendations
+            return recommendations, strike_evaluations
 
         except (json.JSONDecodeError, KeyError) as e:
             self.log_error(f"Failed to parse entry response", e)
-            return []
+            return [], []
 
     def generate_adjustments(
         self,
@@ -367,7 +456,9 @@ Respond only with valid JSON."""
     ) -> Optional[Recommendation]:
         """Parse LLM response into adjustment Recommendation."""
         try:
-            text = response.content[0].text
+            text = next((b.text for b in response.content if hasattr(b, "text")), None)
+            if not text:
+                raise ValueError("No text content in response")
             data = json.loads(text)
 
             # Map priority string to enum

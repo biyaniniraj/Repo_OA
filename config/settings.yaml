@@ -16,13 +16,13 @@ scheduling:
 
 agents:
   market_research:
-    llm_model: "claude-sonnet-4"
+    llm_model: "claude-sonnet-5"
     max_tokens: 2500
     temperature: 0.3
     cache_duration_minutes: 30
 
   strategy_advisor:
-    llm_model: "claude-sonnet-4"
+    llm_model: "claude-sonnet-5"
     max_tokens_entry: 3000
     max_tokens_adjustment: 2000
     temperature: 0.3
@@ -39,7 +39,7 @@ agents:
     max_retries: 3
 
   alert_engine:
-    llm_model: "claude-sonnet-4"
+    llm_model: "claude-sonnet-5"
     max_tokens: 1500
     temperature: 0.4
     deduplication:

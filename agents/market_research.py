@@ -145,7 +145,6 @@ Respond only with valid JSON."""
         response = self.client.messages.create(
             model=llm_config['model'],
             max_tokens=llm_config['max_tokens'],
-            temperature=llm_config['temperature'],
             messages=[
                 {
                     "role": "user",
@@ -159,8 +158,15 @@ Respond only with valid JSON."""
     def _parse_regime_response(self, response) -> MarketRegime:
         """Parse LLM response into MarketRegime."""
         try:
-            # Extract text from response
-            text = response.content[0].text
+            # Extract text from response (skip thinking blocks)
+            text = None
+            for block in response.content:
+                if hasattr(block, 'text'):
+                    text = block.text
+                    break
+
+            if not text:
+                raise ValueError("No text content in response")
 
             # Parse JSON
             data = json.loads(text)

@@ -2,12 +2,15 @@
 
 <!--
 Sync Impact Report:
-- Version: 1.3.0 → 1.4.0 (Kite MCP Integration)
-- Modified sections: Technology Stack, Security Standards - replaced KiteConnect SDK with Kite MCP
-- Rationale: Eliminate manual token management, OAuth authentication, natural language interface
-- Status: Amendment approved 2026-11-28
+- Version: 1.6.0 → 1.7.0 (Monthly Expiry Mandate for Both Legs)
+- Modified sections: Position Management Rules - clarified that BOTH front and back legs must use monthly expiry
+- Rationale: Monthly expiries provide maximum liquidity and open interest; weekly expiries are excluded
+- Status: Amendment approved 2026-12-02
 
 Previous amendments:
+- Version: 1.5.0 → 1.6.0 (Cache Prohibition for Fresh Executions) - 2026-12-01
+- Version: 1.4.0 → 1.5.0 (Real Market Data Requirement) - 2026-12-01
+- Version: 1.3.0 → 1.4.0 (Kite MCP Integration) - 2026-11-28
 - Version: 1.2.0 → 1.3.0 (LLM Usage Tracking Added) - 2026-11-27
 -->
 
@@ -41,7 +44,11 @@ The system MUST run only during NSE market hours (9:15 AM - 3:30 PM IST) and MUS
 ## Trading Constraints
 
 ### Position Management Rules
-- Entry timing: Front leg 15-30 days to expiry, back leg 31-65 days to expiry
+- **Entry timing**: 
+  - Front leg: 15-30 days to expiry, **MUST use monthly expiry (last expiry date of the calendar month)**
+  - Back leg: 31-65 days to expiry, **MUST use monthly expiry (last expiry date of the calendar month)**
+  - **Weekly expiries are NOT permitted** - both legs must be monthly for maximum liquidity
+  - **Monthly expiry identification**: Pick the LAST expiry date of each calendar month from the available expiries list
 - Preferred entry: Low IV environments
 - Strike selection: ATM or slightly OTM based on market regime
 - Exit triggers: Profit target (30%), stop loss (-50%), spot movement (>2.5%), IV spike (>20%)
@@ -62,6 +69,17 @@ When no active positions exist, the system MUST analyze market conditions and su
 - Adequate liquidity in both option legs (minimum open interest and volume thresholds)
 - Risk/reward ratio meets minimum threshold (>1:2)
 - Spot price stability or expected direction aligns with strategy
+
+### VI. Real Market Data Requirement (NON-NEGOTIABLE)
+The system MUST NOT generate any recommendations OR analyze positions without REAL market data from Kite MCP. The system MUST have actual Open Interest (OI), Volume, Implied Volatility (IV), and Last Traded Price (LTP) for option strikes being analyzed or monitored. If real data is unavailable (due to market hours, API issues, or cache staleness), the system MUST ABORT operations entirely.
+
+**Cache Prohibition for Fresh Executions**: Each fresh execution (invoked by user or scheduler) MUST fetch LIVE data from Kite MCP, NOT read from cache. This applies to ALL operations: entry signal generation, position monitoring, P&L calculation, Greeks analysis, and exit recommendations. Cache is only acceptable for data fetched within the SAME execution session. Stale cache from previous runs MUST be ignored or invalidated. The workflow is: (1) Claude Code fetches fresh data via MCP tools → (2) Caches it → (3) Python main.py runs using that fresh cache → (4) Next execution repeats from step 1.
+
+**Rationale**: Trading recommendations AND position analysis based on fake, estimated, or fallback data are financially dangerous and misleading. Real liquidity metrics (OI, Volume) are critical for calendar spread viability. Using fabricated data could lead to recommending illiquid strikes or spreads with poor execution risk. Stale cache (hours old) can show outdated OI/Volume/prices that no longer reflect current market conditions. 
+
+**Position Monitoring Risk**: Using stale prices for open positions can show false P&L (position appears profitable when actually in loss, or vice versa). Outdated IV affects Greeks calculations. Exit triggers (stop loss, profit target) based on old prices can miss critical adjustment opportunities or generate false alarms. Financial safety requires actual market conditions, not approximations or historical snapshots.
+
+**Implementation**: The orchestrator MUST verify that option chain data contains real market quotes. If Kite MCP returns empty/stale data, the system MUST log clear error messages and exit without generating recommendations. No fallback values are permitted for recommendation generation. Cache files SHOULD include timestamps, and cache readers SHOULD reject data older than 5 minutes. Claude Code is responsible for fetching fresh data before invoking main.py.
 
 ### Symbols Monitored
 Initially: NIFTY and BANKNIFTY index options. Individual stock options may be added later based on liquidity and user preference.
@@ -139,4 +157,4 @@ Amendments require:
 ### Development Guidance
 Runtime development guidance and best practices are documented in `.specify/memory/guidance.md` (to be created). The constitution defines **what** is required; guidance documents explain **how** to implement it.
 
-**Version**: 1.4.0 | **Ratified**: 2026-11-25 | **Last Amended**: 2026-11-28
+**Version**: 1.7.0 | **Ratified**: 2026-11-25 | **Last Amended**: 2026-12-02

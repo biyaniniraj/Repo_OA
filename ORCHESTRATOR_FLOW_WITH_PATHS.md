@@ -4,8 +4,71 @@
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
-│                         USER RUNS COMMAND                            │
-│                      python3 main.py                                 │
+│                    USER INVOKES SYSTEM (CORRECT WAY)                 │
+│          "Claude Code, run calendar spread analysis"                 │
+└───────────────────────────────┬─────────────────────────────────────┘
+                                │
+                                ▼
+┌─────────────────────────────────────────────────────────────────────┐
+│                 CLAUDE CODE FETCHES FRESH DATA                       │
+│           ⚠️ CONSTITUTIONAL REQUIREMENT v1.6.0 ⚠️                    │
+│                                                                      │
+│    Constitution: /Users/niraj_biyani/Desktop/OptionsAnalysis/       │
+│                  .specify/memory/constitution.md (Section VI)        │
+│    Spec: /Users/niraj_biyani/Desktop/OptionsAnalysis/               │
+│          specs/001-calendar-spread-advisor/spec.md                   │
+│          (Strike Selection Algorithm, Cache Invalidation)            │
+└───────────────────────────────┬─────────────────────────────────────┘
+                                │
+        ┌───────────────────────┼───────────────────────┐
+        │                       │                       │
+        ▼                       ▼                       ▼
+┌──────────────────┐  ┌──────────────────┐  ┌──────────────────┐
+│ Fetch Spot Price │  │ Fetch Positions  │  │ Fetch Option     │
+│ NSE:NIFTY 50     │  │ (if any exist)   │  │ Quotes           │
+└────────┬─────────┘  └────────┬─────────┘  └────────┬─────────┘
+         │                     │                      │
+         ▼                     ▼                      ▼
+┌────────────────────────────────────────────────────────────────┐
+│ MCP Tool: mcp__kite__market(mode=quote)                        │
+│ Server: Kite MCP (configured in Claude Code)                   │
+│ Returns: {last_price, volume, oi, iv, timestamp, ...}          │
+└────────┬───────────────────────────────────────────────────────┘
+         │
+         ▼
+┌────────────────────────────────────────────────────────────────┐
+│ STRIKE CALCULATION (see spec for algorithm)                    │
+│ 1. Spot: <CURRENT_SPOT_PRICE>                                 │
+│ 2. ATM: round(spot/50)*50                                      │
+│ 3. Range: ATM ± 500 points                                     │
+│ 4. Steps: 100-point increments                                 │
+│ 5. Result: 11 strikes covering ±500 from ATM                   │
+│                                                                │
+│ Instrument format: NFO:NIFTY{YY}{MONTH}{DD}{STRIKE}{CE/PE}    │
+│ Example: NFO:NIFTY26D2225950CE (NIFTY, Dec 22, 25950 Call)    │
+│ Month codes in spec: D=Dec, N=Jan, F=Feb, M=Mar, etc.          │
+└────────┬───────────────────────────────────────────────────────┘
+         │
+         ▼
+┌────────────────────────────────────────────────────────────────┐
+│ CACHE FRESH DATA (< 5 seconds old)                             │
+│                                                                │
+│ Cache Directory: /Users/niraj_biyani/Desktop/OptionsAnalysis/  │
+│                  data/mcp_cache/                                │
+│                                                                │
+│ Files created:                                                 │
+│ - market_data.json (spot prices, OHLC)                         │
+│ - quotes.json (option strikes with OI/Volume/LTP/IV)           │
+│ - positions.json (current positions from portfolio)            │
+│                                                                │
+│ Each file includes ISO timestamp: "YYYY-MM-DDTHH:MM:SS"        │
+│ Max age: 300 seconds (5 minutes)                               │
+└────────┬───────────────────────────────────────────────────────┘
+         │
+         ▼
+┌─────────────────────────────────────────────────────────────────────┐
+│                      NOW: python3 main.py                            │
+│               (reads fresh cache < 5 seconds old)                    │
 │                                                                      │
 │    File: /Users/niraj_biyani/Desktop/OptionsAnalysis/main.py        │
 └───────────────────────────────┬─────────────────────────────────────┘
@@ -73,9 +136,9 @@
 │ 3. PositionMonitorAgent                                              │
 │    File: /Users/niraj_biyani/Desktop/OptionsAnalysis/               │
 │          agents/position_monitor.py                                  │
-│    ├─ KiteClient                                                     │
+│    ├─ KiteMCPClient (reads from cache)                              │
 │    │   File: /Users/niraj_biyani/Desktop/OptionsAnalysis/           │
-│    │         utils/kite_client.py                                    │
+│    │         utils/kite_mcp_client.py                                │
 │    ├─ GreeksCalculator                                              │
 │    │   File: /Users/niraj_biyani/Desktop/OptionsAnalysis/           │
 │    │         utils/greeks_calculator.py                              │
@@ -115,16 +178,15 @@
 │        File: /Users/niraj_biyani/Desktop/OptionsAnalysis/           │
 │              config/nse_holidays.yaml                                │
 │                                                                      │
-│ 2. KiteClient                                                        │
+│ 2. KiteMCPClient (reads cache, NOT direct API)                       │
 │    File: /Users/niraj_biyani/Desktop/OptionsAnalysis/               │
-│          utils/kite_client.py                                        │
-│    ├─ ConfigLoader                                                   │
-│    │   File: /Users/niraj_biyani/Desktop/OptionsAnalysis/           │
-│    │         utils/config_loader.py                                  │
-│    ├─ CircuitBreaker (internal class)                               │
-│    │   File: /Users/niraj_biyani/Desktop/OptionsAnalysis/           │
-│    │         utils/kite_client.py                                    │
-│    └─ Retry logic with exponential backoff                          │
+│          utils/kite_mcp_client.py                                    │
+│    ├─ Cache Directory: data/mcp_cache/                              │
+│    │   - market_data.json                                            │
+│    │   - quotes.json                                                 │
+│    │   - positions.json                                              │
+│    ├─ Cache age validation (max 300s)                               │
+│    └─ No direct MCP calls (Claude Code populates cache)             │
 │                                                                      │
 └─────────────────────────────────────────────────────────────────────┘
 
@@ -186,7 +248,7 @@
                             ▼
 
 ┌─────────────────────────────────────────────────────────────────────┐
-│              STEP 1: FETCH MARKET DATA                               │
+│              STEP 1: READ MARKET DATA (from fresh cache)             │
 │                self._fetch_market_data()                             │
 │                                                                      │
 │ File: /Users/niraj_biyani/Desktop/OptionsAnalysis/                  │
@@ -201,15 +263,21 @@
              │                               │
              ▼                               ▼
     ┌────────────────────────┐      ┌────────────────────────┐
-    │ KiteClient             │      │ KiteClient             │
+    │ KiteMCPClient          │      │ KiteMCPClient          │
     │  .get_market_snapshot()│      │  .get_market_snapshot()│
     │                        │      │                        │
     │ File: /Users/niraj_biyani/Desktop/OptionsAnalysis/
-    │       utils/kite_client.py
+    │       utils/kite_mcp_client.py
     └────────┬───────────────┘      └────────┬───────────────┘
              │                               │
-             ├─► Kite API: quote("NSE:NIFTY 50")
-             │   External: Zerodha Kite Connect API
+             ├─► Read from cache:
+             │   /Users/niraj_biyani/Desktop/OptionsAnalysis/
+             │   data/mcp_cache/market_data.json
+             │   (Claude Code fetched <5 seconds ago)
+             │   
+             ├─► Validate cache age < 300 seconds
+             │   If older → Log warning
+             │   
              │   Returns: {last_price, volume, oi}
              │
              ▼
@@ -220,11 +288,11 @@
     │        models/market_data.py                           │
     ├────────────────────────────────────────────────────────┤
     │  - symbol: "NIFTY"                                     │
-    │  - spot_price: 22000.0                                 │
-    │  - iv_percentile: 35.0                                 │
-    │  - volume: 1500000                                     │
-    │  - open_interest: 8000000                              │
-    │  - timestamp: 2026-11-27 10:30:00                      │
+    │  - spot_price: <CURRENT_PRICE>                         │
+    │  - iv_percentile: <CALCULATED_IV_PERCENTILE>           │
+    │  - volume: <CURRENT_VOLUME>                            │
+    │  - open_interest: <CURRENT_OI>                         │
+    │  - timestamp: <CURRENT_TIMESTAMP>                      │
     └────────────────────────────────────────────────────────┘
                             │
                             ▼
@@ -239,7 +307,7 @@
                             ▼
 
 ┌─────────────────────────────────────────────────────────────────────┐
-│           STEP 2: FETCH HISTORICAL DATA                              │
+│           STEP 2: READ HISTORICAL DATA (from cache)                  │
 │              self._fetch_historical_data("NIFTY")                    │
 │                                                                      │
 │ File: /Users/niraj_biyani/Desktop/OptionsAnalysis/                  │
@@ -248,13 +316,16 @@
                                 │
                                 ▼
                     ┌───────────────────────┐
-                    │ KiteClient            │
-                    │ .historical_data()    │
-                    │ (TODO: mock for now)  │
+                    │ KiteMCPClient         │
+                    │ .get_historical_data()│
                     │                       │
                     │ File: /Users/niraj_biyani/Desktop/OptionsAnalysis/
-                    │       utils/kite_client.py
+                    │       utils/kite_mcp_client.py
                     └───────┬───────────────┘
+                            │
+                            ├─► Read from cache:
+                            │   /Users/niraj_biyani/Desktop/OptionsAnalysis/
+                            │   data/mcp_cache/historical_*.json
                             │
                             ▼
                 ┌─────────────────────────────┐
@@ -345,7 +416,7 @@
                             ▼
 
 ┌─────────────────────────────────────────────────────────────────────┐
-│           STEP 4: FETCH AND ANALYZE POSITIONS                        │
+│           STEP 4: READ AND ANALYZE POSITIONS (from cache)            │
 │         position_monitor_agent.fetch_and_analyze_positions()         │
 │                                                                      │
 │ File: /Users/niraj_biyani/Desktop/OptionsAnalysis/                  │
@@ -354,16 +425,25 @@
                                 │
                                 ▼
                     ┌───────────────────────┐
-                    │ KiteClient            │
+                    │ KiteMCPClient         │
                     │  .get_positions()     │
                     │                       │
                     │ File: /Users/niraj_biyani/Desktop/OptionsAnalysis/
-                    │       utils/kite_client.py
+                    │       utils/kite_mcp_client.py
                     └───────┬───────────────┘
                             │
-                            ├─► Kite API: positions()
-                            │   External: Zerodha Kite Connect API
+                            ├─► Read from cache:
+                            │   /Users/niraj_biyani/Desktop/OptionsAnalysis/
+                            │   data/mcp_cache/positions.json
+                            │   (Claude Code fetched LIVE positions <5s ago)
                             │   Returns: [{tradingsymbol, quantity, ...}]
+                            │
+                            ├─► If positions exist: Fetch LIVE quotes for
+                            │   position instruments (for P&L calculation)
+                            │   Read from: data/mcp_cache/quotes.json
+                            │   
+                            ├─► ⚠️ CRITICAL: Use CURRENT prices for P&L
+                            │   (not stale cache from previous runs)
                             │
                             ▼
                     ┌───────────────────────┐
@@ -417,20 +497,34 @@
 │       agents/orchestrator.py (line 194)
 └───────┬───────────────┘       │
         │                       │
-        ├─► KiteClient          │
-        │   Get all strikes     │
-        │   (TODO: mock data)   │
-        │                       │
-        │ File: /Users/niraj_biyani/Desktop/OptionsAnalysis/
-        │       utils/kite_client.py
-        │                       │
+        ├─► Calculate strikes using algorithm:
+        │   spot → ATM → ±500 range → 100-point steps
+        │   Result: 11 strikes (ATM-500, ATM-400, ..., ATM+500)
+        │   
+        │   Algorithm documented in:
+        │   /Users/niraj_biyani/Desktop/OptionsAnalysis/
+        │   specs/001-calendar-spread-advisor/spec.md
+        │
+        ├─► KiteMCPClient.get_quote(instruments)
+        │   Read from: /Users/niraj_biyani/Desktop/OptionsAnalysis/
+        │                data/mcp_cache/quotes.json
+        │   
+        │   File: /Users/niraj_biyani/Desktop/OptionsAnalysis/
+        │         utils/kite_mcp_client.py
+        │   
+        ├─► Validate: strikes match what Claude Code cached
+        │   If mismatch → ABORT with error
+        │
+        ├─► Validate: real OI/Volume (not zeros)
+        │   If all zeros → ABORT (fake data)
+        │
         ▼                       │
 ┌─────────────────────────────────────┐
 │ Returns: Dict[float, Dict]          │
 │ {                                   │
-│   21500.0: {oi:5000, volume:2000},  │
-│   22000.0: {oi:12000, volume:5000}, │
-│   22500.0: {oi:8000, volume:3000}   │
+│   <STRIKE_1>: {oi:<OI>, volume:<V>},│
+│   <STRIKE_2>: {oi:<OI>, volume:<V>},│
+│   ...  (11 strikes total)           │
 │ }                                   │
 └───────┬─────────────────────────────┘
         │
@@ -443,9 +537,9 @@
 │       agents/strategy_advisor.py (line 84)
 └───────┬─────────────────────────────┘
         │
-        ├─► Filter: OI > 1000
-        ├─► Filter: Volume > 500
-        │   Only 22000 strike passes
+        ├─► Filter: OI > min_threshold
+        ├─► Filter: Volume > min_threshold
+        │   Only liquid strikes pass
         │
         ├─► Filters from config:
         │   /Users/niraj_biyani/Desktop/OptionsAnalysis/
@@ -454,7 +548,7 @@
         ▼
 ┌─────────────────────────────────────┐
 │ Build LLM prompt                    │
-│  - Market regime: SIDEWAYS          │
+│  - Market regime: <DETECTED_REGIME> │
 │  - Filtered options                 │
 │  - Constitutional requirements      │
 │                                     │
@@ -496,7 +590,7 @@
 │ Parse LLM Response                                      │
 │ {                                                       │
 │   "recommendations": [                                  │
-│     {strike: 22000, option_type: "CE", ...}            │
+│     {strike: <STRIKE>, option_type: "CE/PE", ...}      │
 │   ]                                                     │
 │ }                                                       │
 │                                                         │
@@ -516,19 +610,19 @@
 │ For each recommendation:                                │
 │                                                         │
 │ 1. CREATE: SuggestedEntry object                       │
-│    ├─ strike: 22000.0                                  │
-│    ├─ option_type: OptionType.CE                       │
-│    ├─ front_expiry: 2026-12-10 (15 days)               │
-│    ├─ back_expiry: 2027-01-10 (45 days)                │
-│    ├─ position_size_lots: 1                            │
-│    └─ expected_risk_reward: 2.5                        │
+│    ├─ strike: <RECOMMENDED_STRIKE>                     │
+│    ├─ option_type: OptionType.CE or PE                 │
+│    ├─ front_expiry: <DATE_15_30_DAYS>                  │
+│    ├─ back_expiry: <DATE_31_65_DAYS_MONTHLY>           │
+│    ├─ position_size_lots: <CALCULATED_SIZE>            │
+│    └─ expected_risk_reward: <CALCULATED_RATIO>         │
 │                                                         │
 │ 2. CREATE: Recommendation object                       │
 │    ├─ rec_type: RecommendationType.ENTRY               │
 │    ├─ priority: Priority.INFO                          │
-│    ├─ symbol: "NIFTY"                                  │
+│    ├─ symbol: <SYMBOL>                                 │
 │    ├─ action: "ENTER"                                  │
-│    ├─ rationale: "ATM strike offers optimal..."        │
+│    ├─ rationale: <LLM_GENERATED_REASON>                │
 │    └─ suggested_entry: (SuggestedEntry above)          │
 │                                                         │
 └───────┬─────────────────────────────────────────────────┘
@@ -809,10 +903,10 @@
                 │ {                                       │
                 │   "status": "success",                  │
                 │   "timestamp": "2026-11-27T10:30:00",   │
-                │   "elapsed_seconds": 42,                │
-                │   "regime": "SIDEWAYS",                 │
-                │   "recommendations_generated": 2,       │
-                │   "alerts_sent": 2                      │
+                │   "elapsed_seconds": <DURATION>,        │
+                │   "regime": <DETECTED_REGIME>,          │
+                │   "recommendations_generated": <COUNT>, │
+                │   "alerts_sent": <COUNT>                │
                 │ }                                       │
                 └───────┬─────────────────────────────────┘
                         │
@@ -855,7 +949,7 @@
 │   ├── market_hours.py                        ← MarketHoursChecker
 │   ├── llm_tracker.py                         ← LLMUsageTracker
 │   ├── email_sender.py                        ← EmailSender (SMTP)
-│   ├── kite_client.py                         ← KiteClient (API wrapper)
+│   ├── kite_mcp_client.py                     ← KiteMCPClient (reads cache)
 │   ├── greeks_calculator.py                   ← GreeksCalculator (Black-Scholes)
 │   └── usage_reporter.py                      ← UsageReporter (CLI reporting)
 │
@@ -865,6 +959,12 @@
 │   ├── settings.yaml                          ← System configuration
 │   ├── trading_rules.yaml                     ← Entry/exit criteria, triggers
 │   └── nse_holidays.yaml                      ← 2026-2027 holiday calendar
+│
+├── data/
+│   └── mcp_cache/                             ← Fresh cache (populated by Claude Code)
+│       ├── market_data.json                   ← Spot prices, OHLC
+│       ├── quotes.json                        ← Option quotes (OI, Volume, LTP, IV)
+│       └── positions.json                     ← Current positions from portfolio
 │
 ├── logs/
 │   └── llm_usage/
@@ -884,8 +984,17 @@
 ├── requirements.txt                            ← Python dependencies
 ├── .gitignore                                  ← Git exclusions
 │
-├── ORCHESTRATOR_FLOW.md                       ← Flow diagram (original)
-├── ORCHESTRATOR_FLOW_WITH_PATHS.md            ← This file (with paths)
+├── .specify/
+│   └── memory/
+│       └── constitution.md                    ← Constitutional requirements (v1.6.0)
+│
+├── specs/
+│   └── 001-calendar-spread-advisor/
+│       └── spec.md                            ← Feature spec (Strike Selection Algorithm)
+│
+├── ORCHESTRATOR_FLOW.md                       ← Flow diagram (generic process)
+├── ORCHESTRATOR_FLOW_WITH_PATHS.md            ← This file (with file paths)
+├── RUNME.md                                   ← User workflow documentation
 ├── MVP_COMPLETE.md                            ← MVP documentation
 └── IMPLEMENTATION_PROGRESS.md                 ← Task tracking
 
@@ -903,8 +1012,13 @@ NOTE: kiteconnect SDK NOT used - using Kite MCP instead
 
 External Services:
 ├── api.anthropic.com           ← Claude LLM API
-├── mcp.kite.trade              ← Kite MCP server (OAuth, not direct API)
+├── Kite MCP server             ← Called by Claude Code (OAuth, not direct API)
 └── smtp.gmail.com:587          ← Gmail SMTP server (or configured)
+
+Data Flow:
+1. Claude Code → Kite MCP → data/mcp_cache/*.json (LIVE data)
+2. Python main.py → Reads cache → Generates recommendations
+3. Python → SMTP → Sends email alerts
 
 ═════════════════════════════════════════════════════════════════════
                       KEY METHOD LOCATIONS

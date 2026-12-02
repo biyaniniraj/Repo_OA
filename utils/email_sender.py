@@ -41,6 +41,9 @@ class EmailSender:
         self.max_retries = email_config.get("max_retries", 3)
         self.retry_delay = email_config.get("retry_delay_seconds", 5)
 
+        # Track last send time to avoid Gmail rate limiting
+        self._last_send_time = 0
+
         self.logger = logging.getLogger(__name__)
 
     def send(
@@ -71,9 +74,20 @@ class EmailSender:
 
         full_subject = f"{prefix} {subject}"
 
+        # Rate limiting: Ensure at least 10 seconds between emails to avoid Gmail throttling
+        import time
+        current_time = time.time()
+        time_since_last_send = current_time - self._last_send_time
+        if time_since_last_send < 10:
+            wait_time = 10 - time_since_last_send
+            self.logger.info(f"Rate limiting: waiting {wait_time:.1f}s before sending email")
+            time.sleep(wait_time)
+
         for attempt in range(self.max_retries):
             try:
-                return self._attempt_send(full_subject, body, html)
+                result = self._attempt_send(full_subject, body, html)
+                self._last_send_time = time.time()  # Update last send time on success
+                return result
             except smtplib.SMTPAuthenticationError as e:
                 # Auth errors won't be fixed by retrying
                 error_msg = f"SMTP authentication failed: {e}"
@@ -100,19 +114,25 @@ class EmailSender:
         html: bool
     ) -> tuple[bool, Optional[str]]:
         """Single email send attempt."""
-        # Create message
-        msg = MIMEMultipart('alternative') if html else MIMEText(body, 'plain')
-
         if html:
-            msg.attach(MIMEText(body, 'plain'))
-            # Could add HTML version here if needed
+            # Create multipart message for HTML
+            msg = MIMEMultipart('alternative')
+            msg['Subject'] = subject
+            msg['From'] = self.from_address
+            msg['To'] = ', '.join(self.to_addresses)
 
-        msg['Subject'] = subject
-        msg['From'] = self.from_address
-        msg['To'] = ', '.join(self.to_addresses)
+            # Attach HTML part
+            html_part = MIMEText(body, 'html', 'utf-8')
+            msg.attach(html_part)
+        else:
+            # Plain text message
+            msg = MIMEText(body, 'plain')
+            msg['Subject'] = subject
+            msg['From'] = self.from_address
+            msg['To'] = ', '.join(self.to_addresses)
 
-        # Send via SMTP
-        with smtplib.SMTP(self.host, self.port, timeout=10) as server:
+        # Send via SMTP (increased timeout for Gmail rate limiting scenarios)
+        with smtplib.SMTP(self.host, self.port, timeout=30) as server:
             server.starttls()
             server.login(self.username, self.password)
             server.send_message(msg)

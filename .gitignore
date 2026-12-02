@@ -7,6 +7,11 @@ config/.env
 state/
 logs/
 
+# Runtime cache and output
+data/mcp_cache/
+data/emails/
+data/llm_response_debug.txt
+
 # Python
 __pycache__/
 *.py[cod]

@@ -1,13 +1,18 @@
 # Calendar Spread Advisor - Trading Rules Configuration
-# Based on constitution.md v1.3.0
+# Based on constitution.md v1.7.0
 
 entry_criteria:
   front_leg:
     min_days_to_expiry: 15
     max_days_to_expiry: 30
+    prefer_monthly_expiry: true   # MUST use monthly expiry (last expiry date of the month)
   back_leg:
     min_days_to_expiry: 31
     max_days_to_expiry: 65
+    prefer_monthly_expiry: true   # MUST use monthly expiry (last expiry date of the month)
+
+  # Monthly expiry identification: Pick the LAST expiry date of each calendar month
+  # Example: If expiries are [Dec 8, 15, 22, 29, Jan 5, 25], monthly = [Dec 29, Jan 25]
 
   # Both legs must have same strike and option type
   same_strike_required: true
@@ -51,9 +56,12 @@ position_management:
 symbols:
   primary:
     - "NIFTY"
-    - "BANKNIFTY"
-  secondary:
-    - "FINNIFTY"
+  secondary: []
+
+# Option chain analysis parameters
+option_chain_analysis:
+  strike_range_points: 500  # Analyze strikes within ±500 points of ATM
+  strike_step: 100          # Step size between strikes (e.g., -500, -400, -300, ...)
 
 market_regime_preferences:
   SIDEWAYS:

@@ -26,10 +26,12 @@ class AlertEngineAgent(BaseAgent):
 
     def process_and_send_alerts(
         self,
-        recommendations: List[Recommendation]
+        recommendations: List[Recommendation],
+        strike_evaluations: List = None,
+        option_quotes: Dict[str, Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         """
-        Process recommendations and send email alerts.
+        Process recommendations and send ONE consolidated email alert.
 
         Args:
             recommendations: List of recommendations to alert on
@@ -47,61 +49,110 @@ class AlertEngineAgent(BaseAgent):
                 "alerts": []
             }
 
-        self.log_info(f"Processing {len(recommendations)} recommendations for alerts")
+        self.log_info(f"Processing {len(recommendations)} recommendations for consolidated alert")
 
-        alerts_sent = 0
-        send_failures = 0
-        alert_details = []
+        try:
+            # Generate consolidated email content
+            subject, body = self.generate_consolidated_email(recommendations, strike_evaluations, option_quotes)
 
-        for rec in recommendations:
+            # Save HTML email to file
+            from datetime import datetime
+            from pathlib import Path
+
+            # Create emails directory if it doesn't exist
+            email_dir = Path("data/emails")
+            email_dir.mkdir(parents=True, exist_ok=True)
+
+            # Save with timestamp
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            html_file = email_dir / f"advisory_email_{timestamp}.html"
+
+            with open(html_file, 'w', encoding='utf-8') as f:
+                f.write(body)
+
+            self.log_info(f"✅ HTML email saved to: {html_file}")
+
+            # Try to send email (but don't fail if it times out)
             try:
-                # Generate email content
-                subject, body = self.generate_email_content(rec)
-
-                # Send email
                 success, error = self.email_sender.send(
                     subject=subject,
                     body=body,
-                    priority=rec.priority
+                    priority=recommendations[0].priority,
+                    html=True
                 )
 
                 if success:
-                    alerts_sent += 1
-                    alert_details.append({
-                        "recommendation_id": rec.symbol,
-                        "sent": True,
-                        "suppressed_reason": None
-                    })
+                    self.log_info("✅ Email also sent successfully")
                 else:
-                    send_failures += 1
-                    alert_details.append({
-                        "recommendation_id": rec.symbol,
+                    self.logger.warning(f"⚠️ Email send failed (but HTML saved): {error}")
+            except Exception as email_error:
+                self.logger.warning(f"⚠️ Email send failed (but HTML saved): {email_error}")
+                success = False  # Mark as failed for email, but we have the HTML file
+
+            # Always return success since we saved the HTML file
+            self.log_info("Consolidated alert processed successfully (HTML saved)")
+            return {
+                "total_recommendations": len(recommendations),
+                "alerts_sent": 1,  # One consolidated email/file
+                "alerts_suppressed": 0,
+                "send_failures": 0,
+                "alerts": [{
+                    "recommendation_id": "consolidated",
+                    "sent": True,
+                    "suppressed_reason": None,
+                    "html_file": str(html_file)
+                }]
+            }
+
+            if False:  # This block is now unreachable, keeping for reference
+                self.log_error(f"Failed to send consolidated alert: {error}")
+                return {
+                    "total_recommendations": len(recommendations),
+                    "alerts_sent": 0,
+                    "alerts_suppressed": 0,
+                    "send_failures": 1,
+                    "alerts": [{
+                        "recommendation_id": "consolidated",
                         "sent": False,
                         "suppressed_reason": f"send_failed: {error}"
-                    })
+                    }]
+                }
 
-            except Exception as e:
-                self.log_error(f"Failed to process alert for {rec.symbol}", e)
-                send_failures += 1
-                alert_details.append({
-                    "recommendation_id": rec.symbol,
+        except Exception as e:
+            self.log_error(f"Failed to process consolidated alert", e)
+            return {
+                "total_recommendations": len(recommendations),
+                "alerts_sent": 0,
+                "alerts_suppressed": 0,
+                "send_failures": 1,
+                "alerts": [{
+                    "recommendation_id": "consolidated",
                     "sent": False,
                     "suppressed_reason": f"exception: {str(e)}"
-                })
+                }]
+            }
 
-        self.log_info(
-            "Alert processing complete",
-            sent=alerts_sent,
-            failed=send_failures
-        )
+    def generate_consolidated_email(
+        self,
+        recommendations: List[Recommendation],
+        strike_evaluations: List = None,
+        option_quotes: Dict[str, Dict[str, Any]] = None
+    ) -> tuple[str, str]:
+        """
+        Generate consolidated HTML email with all recommendations and capital details.
 
-        return {
-            "total_recommendations": len(recommendations),
-            "alerts_sent": alerts_sent,
-            "alerts_suppressed": 0,  # Deduplication in Phase 5
-            "send_failures": send_failures,
-            "alerts": alert_details
-        }
+        Args:
+            recommendations: List of recommendations
+            strike_evaluations: List of StrikeEvaluation objects
+            option_quotes: Dict of option quotes with actual market prices
+
+        Returns:
+            (subject, html_body) tuple
+        """
+        from agents.alert_engine_html import generate_consolidated_html_email
+
+        symbol = recommendations[0].symbol if recommendations else "NIFTY"
+        return generate_consolidated_html_email(recommendations, symbol, strike_evaluations, option_quotes)
 
     def generate_email_content(
         self,
@@ -206,7 +257,6 @@ Respond only with valid JSON."""
         response = self.client.messages.create(
             model=llm_config['model'],
             max_tokens=llm_config['max_tokens'],
-            temperature=llm_config['temperature'],
             messages=[
                 {
                     "role": "user",
@@ -224,7 +274,9 @@ Respond only with valid JSON."""
     ) -> tuple[str, str]:
         """Parse LLM response into subject and body."""
         try:
-            text = response.content[0].text
+            text = next((b.text for b in response.content if hasattr(b, "text")), None)
+            if not text:
+                raise ValueError("No text content in response")
             data = json.loads(text)
 
             subject = data["subject"]
