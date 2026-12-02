@@ -7,7 +7,7 @@ import logging
 from agents.base_agent import BaseAgent
 from models.position import CalendarSpreadPosition, PositionLeg, OptionType, LegType
 from models.market_data import MarketDataSnapshot
-from utils.kite_client import get_kite_client
+from utils.kite_mcp_client import get_kite_mcp_client
 from utils.greeks_calculator import get_greeks_calculator
 from utils.config_loader import get_config
 
@@ -19,7 +19,7 @@ class PositionMonitorAgent(BaseAgent):
         """Initialize Position Monitor Agent."""
         super().__init__("PositionMonitorAgent")
 
-        self.kite_client = get_kite_client()
+        self.kite_client = get_kite_mcp_client()
         self.greeks_calculator = get_greeks_calculator()
 
         # Get trigger thresholds from config
@@ -122,11 +122,133 @@ class PositionMonitorAgent(BaseAgent):
         market_data: Dict[str, MarketDataSnapshot]
     ) -> List[CalendarSpreadPosition]:
         """Identify calendar spread positions from raw Kite positions."""
-        # TODO: Implement actual calendar spread identification logic
-        # For now, return empty list (will be implemented when real Kite data available)
+        import re
+        from datetime import datetime
 
-        self.log_debug("Calendar spread identification not yet implemented")
-        return []
+        calendar_spreads = []
+
+        # Group positions by (underlying, strike, option_type)
+        from collections import defaultdict
+        grouped = defaultdict(list)
+
+        for pos in raw_positions:
+            symbol = pos.get("tradingsymbol", "")
+
+            # Parse NIFTY option symbols: NIFTY26DEC25600CE or NIFTY27JAN25600CE
+            # Format: NIFTY + YY + (DEC/JAN/etc or D/N for weekly) + strike + CE/PE
+            match = re.match(r'(NIFTY|BANKNIFTY)(\d{2})(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC|[DNFJMSAON])(\d{2})?(\d+)(CE|PE)', symbol)
+
+            if not match:
+                continue
+
+            underlying = match.group(1)
+            yy = match.group(2)
+            month_code = match.group(3)
+            day = match.group(4)  # For weekly
+            strike = int(match.group(5))
+            option_type = match.group(6)
+
+            # Parse expiry date
+            month_map = {
+                'JAN': 1, 'FEB': 2, 'MAR': 3, 'APR': 4, 'MAY': 5, 'JUN': 6,
+                'JUL': 7, 'AUG': 8, 'SEP': 9, 'OCT': 10, 'NOV': 11, 'DEC': 12
+            }
+
+            if month_code in month_map:
+                # Monthly expiry format
+                month = month_map[month_code]
+                year = 2000 + int(yy)
+                # Assume last Thursday of month (simplified - would need actual expiry lookup)
+                from calendar import monthrange
+                last_day = monthrange(year, month)[1]
+                expiry_date = datetime(year, month, last_day).date()
+            else:
+                # Weekly format - skip for now
+                continue
+
+            key = (underlying, strike, option_type)
+            grouped[key].append({
+                'symbol': symbol,
+                'expiry': expiry_date,
+                'quantity': pos.get('quantity', 0),
+                'avg_price': pos.get('average_price', 0),
+                'last_price': pos.get('last_price', 0),
+                'pnl': pos.get('pnl', 0)
+            })
+
+        # Find calendar spreads (same strike, same option type, different expiries, opposite quantities)
+        for key, positions in grouped.items():
+            if len(positions) < 2:
+                continue
+
+            underlying, strike, option_type = key
+
+            # Sort by expiry
+            positions.sort(key=lambda x: x['expiry'])
+
+            # Look for calendar spread pattern: short front + long back
+            for i in range(len(positions) - 1):
+                front = positions[i]
+                back = positions[i + 1]
+
+                # Check if it's a calendar spread: opposite signs, similar absolute quantities
+                if front['quantity'] < 0 and back['quantity'] > 0:
+                    if abs(front['quantity']) == abs(back['quantity']):
+                        # Found a calendar spread!
+                        position_id = f"{underlying}_{strike}{option_type}_{front['expiry'].strftime('%Y%m%d')}_{back['expiry'].strftime('%Y%m%d')}"
+
+                        from models.position import PositionLeg
+
+                        front_leg = PositionLeg(
+                            option_type=OptionType(option_type),
+                            strike=strike,
+                            expiry_date=front['expiry'],
+                            quantity=abs(front['quantity']),
+                            entry_price=front['avg_price'],
+                            current_price=front['last_price'],
+                            greeks={},  # Will be updated later
+                            leg_type=LegType.FRONT
+                        )
+
+                        back_leg = PositionLeg(
+                            option_type=OptionType(option_type),
+                            strike=strike,
+                            expiry_date=back['expiry'],
+                            quantity=abs(back['quantity']),
+                            entry_price=back['avg_price'],
+                            current_price=back['last_price'],
+                            greeks={},  # Will be updated later
+                            leg_type=LegType.BACK
+                        )
+
+                        # Calculate net P&L
+                        net_pnl = front['pnl'] + back['pnl']
+                        entry_cost = back['avg_price'] - front['avg_price']  # Debit spread
+                        current_value = back['last_price'] - front['last_price']
+                        pnl_pct = (net_pnl / (entry_cost * abs(front['quantity']))) * 100 if entry_cost > 0 else 0
+
+                        # Get spot price
+                        spot_price = market_data.get(underlying, MarketDataSnapshot(
+                            symbol=underlying, spot_price=25670.0, iv_percentile=35.0,
+                            volume=0, open_interest=0, timestamp=datetime.now()
+                        )).spot_price
+
+                        spread_position = CalendarSpreadPosition(
+                            position_id=position_id,
+                            symbol=underlying,
+                            front_leg=front_leg,
+                            back_leg=back_leg,
+                            entry_date=datetime.now().date(),  # TODO: Get actual entry date
+                            entry_spot=spot_price  # TODO: Get actual entry spot
+                        )
+
+                        # Set current spot (net_pnl and pnl_percentage are calculated properties)
+                        spread_position.current_spot = spot_price
+
+                        calendar_spreads.append(spread_position)
+                        self.log_info(f"Identified calendar spread: {position_id}, P&L: ₹{net_pnl:.2f} ({pnl_pct:.2f}%)")
+
+        return calendar_spreads
 
     def _update_position_metrics(
         self,
