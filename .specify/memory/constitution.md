@@ -2,12 +2,14 @@
 
 <!--
 Sync Impact Report:
-- Version: 1.6.0 → 1.7.0 (Monthly Expiry Mandate for Both Legs)
-- Modified sections: Position Management Rules - clarified that BOTH front and back legs must use monthly expiry
-- Rationale: Monthly expiries provide maximum liquidity and open interest; weekly expiries are excluded
-- Status: Amendment approved 2026-12-02
+- Version: 1.7.0 → 1.8.0 (Auto-Fetch Architecture)
+- Modified sections: Section VI Implementation - added auto-fetch workflow documentation
+- Rationale: User identified design flaw where system aborted instead of fetching fresh data when market open
+- Impact: System now attempts auto-fetch, provides clear guidance to Claude Code on data needs
+- Status: Amendment approved 2026-12-03
 
 Previous amendments:
+- Version: 1.6.0 → 1.7.0 (Monthly Expiry Mandate for Both Legs) - 2026-12-02
 - Version: 1.5.0 → 1.6.0 (Cache Prohibition for Fresh Executions) - 2026-12-01
 - Version: 1.4.0 → 1.5.0 (Real Market Data Requirement) - 2026-12-01
 - Version: 1.3.0 → 1.4.0 (Kite MCP Integration) - 2026-11-28
@@ -79,7 +81,9 @@ The system MUST NOT generate any recommendations OR analyze positions without RE
 
 **Position Monitoring Risk**: Using stale prices for open positions can show false P&L (position appears profitable when actually in loss, or vice versa). Outdated IV affects Greeks calculations. Exit triggers (stop loss, profit target) based on old prices can miss critical adjustment opportunities or generate false alarms. Financial safety requires actual market conditions, not approximations or historical snapshots.
 
-**Implementation**: The orchestrator MUST verify that option chain data contains real market quotes. If Kite MCP returns empty/stale data, the system MUST log clear error messages and exit without generating recommendations. No fallback values are permitted for recommendation generation. Cache files SHOULD include timestamps, and cache readers SHOULD reject data older than 5 minutes. Claude Code is responsible for fetching fresh data before invoking main.py.
+**Implementation**: The orchestrator MUST verify that option chain data contains real market quotes. If Kite MCP returns empty/stale data, the system MUST log clear error messages and exit without generating recommendations. No fallback values are permitted for recommendation generation. Cache files MUST include timestamps, and cache readers MUST reject data older than 5 minutes.
+
+**Auto-Fetch Architecture** (v1.8.0): The KiteMCPClient detects stale cache and attempts auto-fetch when market is open. Due to technical constraints (Python cannot directly call MCP tools, which exist only in Claude Code sessions), the workflow is: (1) Python detects stale cache + market open → (2) Attempts fetch (logs clear need) → (3) Claude Code fetches data via MCP → (4) Python re-runs with fresh cache. This eliminates blind aborts and makes the system self-documenting about data needs.
 
 **Known Limitation - Position Entry Metadata**: Kite positions API provides current holdings but not original entry date/spot price. The system approximates these values when detecting existing positions, which may affect historical P&L tracking accuracy. For precise tracking, entry metadata should be stored separately when positions are opened (future enhancement).
 
@@ -159,4 +163,4 @@ Amendments require:
 ### Development Guidance
 Runtime development guidance and best practices are documented in `.specify/memory/guidance.md` (to be created). The constitution defines **what** is required; guidance documents explain **how** to implement it.
 
-**Version**: 1.7.0 | **Ratified**: 2026-11-25 | **Last Amended**: 2026-12-02
+**Version**: 1.8.0 | **Ratified**: 2026-11-25 | **Last Amended**: 2026-12-03
