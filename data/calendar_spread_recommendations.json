@@ -1,5 +1,5 @@
 {
-  "analysis_time": "2026-12-02T16:34:39.907974",
+  "analysis_time": "2026-12-03T11:54:33.502735",
   "market_regime": {
     "classification": "SIDEWAYS",
     "confidence": 0.5,
@@ -10,56 +10,10 @@
   },
   "market_data": {
     "NIFTY": {
-      "spot_price": 25670,
-      "iv_percentile": 35.0,
+      "spot_price": 25560,
+      "iv_percentile": null,
       "volume": 0
     }
   },
-  "recommendations": [
-    {
-      "symbol": "NIFTY",
-      "priority": "INFO",
-      "rec_type": "ENTRY",
-      "action": "ENTER",
-      "rationale": "Strike closest to current spot (25670) with only 30 pt OTM distance, maximizing theta decay differential between front and back legs. Highest volume (3M+) ensures tight bid-ask spreads and easy entry/exit. In sideways regime, ATM calendars benefit most from time decay asymmetry while back leg retains extrinsic value.",
-      "suggested_entry": {
-        "strike": 25700.0,
-        "option_type": "CE",
-        "front_expiry": "2026-12-29",
-        "back_expiry": "2027-01-25",
-        "position_size_lots": 2,
-        "expected_risk_reward": 2.8
-      }
-    },
-    {
-      "symbol": "NIFTY",
-      "priority": "INFO",
-      "rec_type": "ENTRY",
-      "action": "ENTER",
-      "rationale": "Slightly ITM strike (70 pts) with strong liquidity profile (1.1M OI, 1.76M volume), offering balanced delta exposure for sideways market. Provides good hedge against minor downside moves while still capturing favorable front-leg theta decay versus back leg.",
-      "suggested_entry": {
-        "strike": 25600.0,
-        "option_type": "CE",
-        "front_expiry": "2026-12-29",
-        "back_expiry": "2027-01-25",
-        "position_size_lots": 2,
-        "expected_risk_reward": 2.6
-      }
-    },
-    {
-      "symbol": "NIFTY",
-      "priority": "INFO",
-      "rec_type": "ENTRY",
-      "action": "ENTER",
-      "rationale": "Moderately OTM strike (130 pts) with exceptional liquidity (2.69M OI, 3.26M volume), second highest in chain. Offers slight upside skew protection in sideways regime while maintaining strong theta decay advantage for the front leg relative to back leg expiry.",
-      "suggested_entry": {
-        "strike": 25800.0,
-        "option_type": "CE",
-        "front_expiry": "2026-12-29",
-        "back_expiry": "2027-01-25",
-        "position_size_lots": 2,
-        "expected_risk_reward": 2.5
-      }
-    }
-  ]
+  "recommendations": []
 }

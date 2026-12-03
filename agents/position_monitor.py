@@ -269,22 +269,28 @@ class PositionMonitorAgent(BaseAgent):
 
         spot = symbol_data.spot_price
 
+        # Calculate days to expiry for each leg
+        from datetime import date
+        today = date.today()
+        front_days = (position.front_leg.expiry_date - today).days
+        back_days = (position.back_leg.expiry_date - today).days
+
         # Update front leg Greeks
-        position.front_leg.greeks = self.greeks_calculator.calculate(
-            option_type=position.front_leg.option_type,
-            spot=spot,
+        position.front_leg.greeks = self.greeks_calculator.calculate_all(
+            spot_price=spot,
             strike=position.front_leg.strike,
-            expiry_date=position.front_leg.expiry_date,
-            iv=0.20  # TODO: Get actual IV
+            days_to_expiry=front_days,
+            volatility=0.20,  # TODO: Get actual IV
+            option_type=position.front_leg.option_type.value
         )
 
         # Update back leg Greeks
-        position.back_leg.greeks = self.greeks_calculator.calculate(
-            option_type=position.back_leg.option_type,
-            spot=spot,
+        position.back_leg.greeks = self.greeks_calculator.calculate_all(
+            spot_price=spot,
             strike=position.back_leg.strike,
-            expiry_date=position.back_leg.expiry_date,
-            iv=0.20  # TODO: Get actual IV
+            days_to_expiry=back_days,
+            volatility=0.20,  # TODO: Get actual IV
+            option_type=position.back_leg.option_type.value
         )
 
         self.log_debug(

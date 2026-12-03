@@ -2,100 +2,18 @@
 CALENDAR SPREAD ADVISORY - COMPREHENSIVE ANALYSIS
 ================================================================================
 
-📅 Analysis Time: 2026-12-02 16:34:39 IST
+📅 Analysis Time: 2026-12-03 11:54:33 IST
 📊 Market Regime: SIDEWAYS (Confidence: 50%)
 
 MARKET OVERVIEW
 --------------------------------------------------------------------------------
-NIFTY: ₹25,670.00 | IV Percentile: 35 | Volume: 0
+NIFTY: ₹25,560.00 | IV Percentile: N/A | Volume: 0
 
 MARKET REGIME ANALYSIS
 --------------------------------------------------------------------------------
 Failed to parse LLM response, defaulting to SIDEWAYS
 
-TOP 3 CALENDAR SPREAD OPPORTUNITIES
-================================================================================
-
-#1 - NIFTY 25700.0 CE
---------------------------------------------------------------------------------
-
-📋 STRUCTURE:
-   SELL  2026-12-29 25700.0 CE 
-   BUY   2027-01-25 25700.0 CE 
-
-📊 METRICS:
-   Position Size:  2 lot(s)
-   Risk/Reward:    2.80:1
-
-💡 ANALYSIS:
-   Strike closest to current spot (25670) with only 30 pt OTM distance, maximizing theta decay differential between front and back legs. Highest volume (3M+) ensures tight bid-ask spreads and easy entry/exit. In sideways regime, ATM calendars benefit most from time decay asymmetry while back leg retains extrinsic value.
-
-✅ ENTRY CONDITIONS:
-   • NIFTY trading near ₹25,700
-   • Sideways to range-bound market expected
-   • Good liquidity in both legs
-   • IV not elevated
-
-⚠️  RISK MANAGEMENT:
-   • Max loss limited to net debit paid
-   • Exit if spot moves >5% from strike (₹1,285)
-   • Monitor position daily near front expiry
-   • Consider rolling if adjustment needed
-
-
-#2 - NIFTY 25600.0 CE
---------------------------------------------------------------------------------
-
-📋 STRUCTURE:
-   SELL  2026-12-29 25600.0 CE 
-   BUY   2027-01-25 25600.0 CE 
-
-📊 METRICS:
-   Position Size:  2 lot(s)
-   Risk/Reward:    2.60:1
-
-💡 ANALYSIS:
-   Slightly ITM strike (70 pts) with strong liquidity profile (1.1M OI, 1.76M volume), offering balanced delta exposure for sideways market. Provides good hedge against minor downside moves while still capturing favorable front-leg theta decay versus back leg.
-
-✅ ENTRY CONDITIONS:
-   • NIFTY trading near ₹25,600
-   • Sideways to range-bound market expected
-   • Good liquidity in both legs
-   • IV not elevated
-
-⚠️  RISK MANAGEMENT:
-   • Max loss limited to net debit paid
-   • Exit if spot moves >5% from strike (₹1,280)
-   • Monitor position daily near front expiry
-   • Consider rolling if adjustment needed
-
-
-#3 - NIFTY 25800.0 CE
---------------------------------------------------------------------------------
-
-📋 STRUCTURE:
-   SELL  2026-12-29 25800.0 CE 
-   BUY   2027-01-25 25800.0 CE 
-
-📊 METRICS:
-   Position Size:  2 lot(s)
-   Risk/Reward:    2.50:1
-
-💡 ANALYSIS:
-   Moderately OTM strike (130 pts) with exceptional liquidity (2.69M OI, 3.26M volume), second highest in chain. Offers slight upside skew protection in sideways regime while maintaining strong theta decay advantage for the front leg relative to back leg expiry.
-
-✅ ENTRY CONDITIONS:
-   • NIFTY trading near ₹25,800
-   • Sideways to range-bound market expected
-   • Good liquidity in both legs
-   • IV not elevated
-
-⚠️  RISK MANAGEMENT:
-   • Max loss limited to net debit paid
-   • Exit if spot moves >5% from strike (₹1,290)
-   • Monitor position daily near front expiry
-   • Consider rolling if adjustment needed
-
+No recommendations generated at this time.
 
 ================================================================================
 DISCLAIMER

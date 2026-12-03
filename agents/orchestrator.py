@@ -498,7 +498,8 @@ class Orchestrator:
         lines.append("MARKET OVERVIEW")
         lines.append("-" * 80)
         for symbol, data in market_data.items():
-            lines.append(f"{symbol}: ₹{data.spot_price:,.2f} | IV Percentile: {data.iv_percentile:.0f} | Volume: {data.volume:,}")
+            iv_text = f"{data.iv_percentile:.0f}" if data.iv_percentile is not None else "N/A"
+            lines.append(f"{symbol}: ₹{data.spot_price:,.2f} | IV Percentile: {iv_text} | Volume: {data.volume:,}")
         lines.append("")
 
         # Regime rationale
