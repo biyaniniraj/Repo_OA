@@ -46,6 +46,28 @@ class PositionMonitorAgent(BaseAgent):
             # Fetch raw positions
             raw_positions = self.kite_client.get_positions()
 
+            if not isinstance(raw_positions, list) or any(
+                not isinstance(p, dict)
+                or not isinstance(p.get("exchange"), str)
+                or not isinstance(p.get("tradingsymbol"), str)
+                or isinstance(p.get("quantity"), bool)
+                or not isinstance(p.get("quantity"), int)
+                for p in raw_positions
+            ):
+                raise RuntimeError("Positions response contains incomplete position rows")
+
+            if any(
+                p.get("quantity", 0) != 0
+                and p.get("exchange") == "NFO"
+                and p.get("tradingsymbol", "").startswith(("NIFTY", "BANKNIFTY"))
+                and p.get("tradingsymbol", "").endswith(("CE", "PE"))
+                for p in raw_positions
+            ):
+                raise RuntimeError(
+                    "Cannot analyze active NIFTY/BANKNIFTY option positions: "
+                    "live leg prices and IV are not integrated in position monitoring."
+                )
+
             # Identify calendar spreads
             calendar_positions = self._identify_calendar_spreads(raw_positions, market_data)
 
@@ -61,7 +83,7 @@ class PositionMonitorAgent(BaseAgent):
 
         except Exception as e:
             self.log_error("Failed to fetch and analyze positions", e)
-            return []
+            raise
 
     def detect_triggers(
         self,
@@ -262,39 +284,7 @@ class PositionMonitorAgent(BaseAgent):
         market_data: Dict[str, MarketDataSnapshot]
     ):
         """Update Greeks and current prices for position."""
-        symbol_data = market_data.get(position.symbol)
-        if not symbol_data:
-            self.log_error(f"No market data for {position.symbol}")
-            return
-
-        spot = symbol_data.spot_price
-
-        # Calculate days to expiry for each leg
-        from datetime import date
-        today = date.today()
-        front_days = (position.front_leg.expiry_date - today).days
-        back_days = (position.back_leg.expiry_date - today).days
-
-        # Update front leg Greeks
-        position.front_leg.greeks = self.greeks_calculator.calculate_all(
-            spot_price=spot,
-            strike=position.front_leg.strike,
-            days_to_expiry=front_days,
-            volatility=0.20,  # TODO: Get actual IV
-            option_type=position.front_leg.option_type.value
-        )
-
-        # Update back leg Greeks
-        position.back_leg.greeks = self.greeks_calculator.calculate_all(
-            spot_price=spot,
-            strike=position.back_leg.strike,
-            days_to_expiry=back_days,
-            volatility=0.20,  # TODO: Get actual IV
-            option_type=position.back_leg.option_type.value
-        )
-
-        self.log_debug(
-            f"Updated Greeks for {position.position_id}",
-            net_delta=position.net_greeks['delta'],
-            net_theta=position.net_greeks['theta']
+        raise RuntimeError(
+            f"Cannot analyze position {position.position_id}: live leg quotes and "
+            "actual implied volatility are not integrated for position monitoring."
         )

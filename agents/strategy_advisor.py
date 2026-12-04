@@ -53,12 +53,18 @@ class StrategyAdvisorAgent(BaseAgent):
             regime_confidence=regime.confidence
         )
 
+        if market_data.iv_percentile is None:
+            raise RuntimeError(
+                "Cannot generate entry signals: historical IV percentile is unavailable. "
+                "Calculated option IV is not an IV percentile."
+            )
+
         # Filter options by liquidity
         filtered_options = self._filter_options_by_liquidity(options_chain)
 
         if not filtered_options:
             self.log_info("No liquid options found, skipping entry signals")
-            return []
+            return [], []
 
         # Build prompt
         prompt = self._build_entry_prompt(market_data, regime, filtered_options, front_expiry_date, back_expiry_date)
@@ -111,7 +117,7 @@ class StrategyAdvisorAgent(BaseAgent):
         """Build LLM prompt for entry signals."""
         # Format options chain
         options_str = "\n".join([
-            f"Strike {strike}: OI={data['oi']:,}, Volume={data['volume']:,}, IV={data.get('iv', 0.20):.2f}, LTP=₹{data['ltp']}"
+            f"Strike {strike}: OI={data['oi']:,}, Volume={data['volume']:,}, calculated IV={data['iv']:.2f}, LTP=₹{data['ltp']}"
             for strike, data in sorted(options.items())
         ])
 

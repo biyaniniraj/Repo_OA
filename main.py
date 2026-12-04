@@ -248,8 +248,8 @@ Examples:
         show_config()
     else:
         # Default: run the advisor system
-        run_advisor()
+        return run_advisor()
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

@@ -1,6 +1,8 @@
 """Orchestrator - Coordinates all agents for complete workflow."""
 
 import logging
+import math
+import os
 from datetime import datetime, timedelta, date
 from typing import Dict, List, Any, Optional
 
@@ -9,7 +11,8 @@ from agents.strategy_advisor import StrategyAdvisorAgent
 from agents.position_monitor import PositionMonitorAgent
 from agents.alert_engine import AlertEngineAgent
 from utils.market_hours import get_market_hours_checker
-from utils.kite_mcp_client import get_kite_mcp_client
+from utils.kite_mcp_client import get_kite_mcp_client, require_fresh_timestamp
+from utils.greeks_calculator import estimate_iv_from_price
 from utils.config_loader import get_config
 from models.market_data import MarketDataSnapshot
 import json
@@ -76,6 +79,8 @@ class Orchestrator:
             # Step 2: Fetch historical data for regime analysis
             self.logger.info("\n📈 Fetching historical data...")
             historical_data = self._fetch_historical_data(list(market_data.keys())[0])
+            if not historical_data:
+                raise RuntimeError("No fresh historical market data available")
 
             # Step 3: Analyze market regime
             self.logger.info("\n🔍 Analyzing market regime...")
@@ -115,9 +120,7 @@ class Orchestrator:
 
                     # CONSTITUTIONAL CHECK: Abort if no real market data
                     if not options_chain:
-                        self.logger.error(f"❌ ABORTING: Cannot generate recommendations without real market data for {symbol}")
-                        self.logger.error(f"❌ System will not proceed with fake/fallback data per constitutional requirement")
-                        break
+                        raise RuntimeError(f"Cannot generate recommendations without complete real market data for {symbol}")
 
                     # Generate entry signals (returns recommendations + evaluations)
                     symbol_recs, strike_evals = self.strategy_advisor_agent.generate_entry_signals(
@@ -141,8 +144,31 @@ class Orchestrator:
             # Step 6: Save comprehensive recommendations
             self._save_comprehensive_output(recommendations, market_data, regime, start_time)
 
-            # Step 7: Send alerts
-            if recommendations:
+            # Step 7: Send emails (always send daily summary if configured)
+            daily_summary_config = self.config.get_system_config().agents.get(
+                "alert_engine", {}
+            ).get("email", {}).get("daily_summary", {})
+            daily_summary_enabled = daily_summary_config.get("enabled", False)
+
+            if daily_summary_enabled:
+                # Always send daily summary email
+                self.logger.info("\n📧 Sending daily summary email...")
+                alert_result = self.alert_engine_agent.send_daily_summary(
+                    positions=calendar_positions,
+                    market_data=market_data,
+                    regime=regime,
+                    recommendations=recommendations,
+                    strike_evaluations=all_strike_evaluations,
+                    option_quotes=all_option_quotes
+                )
+                if not alert_result.get("email_sent"):
+                    raise RuntimeError(f"Daily summary email failed: {alert_result.get('error', 'unknown error')}")
+                self.logger.info(
+                    f"✅ Email sent: {alert_result.get('email_sent', False)}, "
+                    f"Alerts included: {alert_result.get('alerts_count', 0)}"
+                )
+            elif recommendations:
+                # Legacy behavior: only send when triggers met
                 self.logger.info(f"\n📧 Sending {len(recommendations)} alerts...")
                 alert_result = self.alert_engine_agent.process_and_send_alerts(
                     recommendations,
@@ -169,7 +195,7 @@ class Orchestrator:
                 "elapsed_seconds": elapsed,
                 "regime": regime.classification.value,
                 "recommendations_generated": len(recommendations),
-                "alerts_sent": alert_result['alerts_sent']
+                "alerts_sent": alert_result.get('alerts_sent', alert_result.get('alerts_count', 0))
             }
 
         except Exception as e:
@@ -190,20 +216,24 @@ class Orchestrator:
         for symbol in symbols:
             try:
                 snapshot = self.kite_client.get_market_snapshot(symbol)
+                require_fresh_timestamp(snapshot.get("timestamp"), f"{symbol} spot")
+                spot = snapshot["last_price"]
+                if isinstance(spot, bool) or not isinstance(spot, (int, float)) or not math.isfinite(spot) or spot <= 0:
+                    raise ValueError(f"Invalid live spot price for {symbol}")
 
                 # Note: IV percentile calculation requires historical IV data (not yet implemented)
                 # Using None to indicate unavailable - strategy advisor must handle gracefully
                 # Constitution Section VI: No fallback values permitted
                 market_data[symbol] = MarketDataSnapshot(
                     symbol=symbol,
-                    spot_price=snapshot.get("last_price", 22000.0),
+                    spot_price=spot,
                     iv_percentile=None,  # Will be calculated when historical IV tracking implemented
                     volume=snapshot.get("volume", 0),
                     open_interest=snapshot.get("oi", 0),
                     timestamp=datetime.now()
                 )
             except Exception as e:
-                self.logger.warning(f"Failed to fetch {symbol} data: {e}")
+                raise RuntimeError(f"Failed to fetch fresh {symbol} data: {e}") from e
 
         return market_data
 
@@ -259,13 +289,14 @@ class Orchestrator:
         # Get current spot price - MUST be real, no fallbacks
         market_data = self.kite_client.get_market_snapshot(symbol)
         spot = market_data.get('last_price', 0)
+        require_fresh_timestamp(market_data.get("timestamp"), f"{symbol} spot")
 
         # CONSTITUTIONAL CHECK: Abort if no real spot price
         if spot == 0 or spot is None:
             self.logger.error(f"❌ NO REAL SPOT PRICE AVAILABLE for {symbol}")
             self.logger.error(f"❌ CONSTITUTIONAL REQUIREMENT: Real spot price is MANDATORY")
             self.logger.error(f"❌ Cannot determine ATM strikes without actual market price")
-            return {}
+            return {}, {}, None, None
 
         self.logger.info(f"✅ Real spot price for {symbol}: ₹{spot:.2f}")
 
@@ -277,7 +308,7 @@ class Orchestrator:
 
         if not available_expiries:
             self.logger.error(f"❌ No expiries available from Kite MCP for {symbol}")
-            return {}
+            return {}, {}, None, None
 
         self.logger.info(f"✅ Found {len(available_expiries)} available expiries from Kite")
 
@@ -286,7 +317,7 @@ class Orchestrator:
 
         if not monthly_expiries:
             self.logger.error(f"❌ No monthly expiries found for {symbol}")
-            return {}
+            return {}, {}, None, None
 
         self.logger.info(f"✅ Identified {len(monthly_expiries)} monthly expiries")
 
@@ -296,7 +327,7 @@ class Orchestrator:
 
         if not front_expiry_date or not back_expiry_date:
             self.logger.error(f"❌ Could not find suitable monthly expiries in required ranges")
-            return {}
+            return {}, {}, None, None
 
         self.logger.info(f"📅 Front expiry: {front_expiry_date} ({(front_expiry_date - today).days} days, MONTHLY)")
         self.logger.info(f"📅 Back expiry: {back_expiry_date} ({(back_expiry_date - today).days} days, MONTHLY)")
@@ -354,9 +385,32 @@ class Orchestrator:
             if sample_inst:
                 self.logger.info(f"DEBUG: Sample quote {sample_inst}: {quotes[sample_inst]}")
 
+        # Derive IV from fresh traded prices for both legs; never substitute a default.
+        rate = self.config.get_system_config().agents.get("position_monitor", {}).get(
+            "greeks_risk_free_rate", 0.07
+        )
+        num_strikes = len(strikes_to_fetch)
+        for index, instrument in enumerate(instruments):
+            quote = quotes.get(instrument, {})
+            require_fresh_timestamp(quote.get("timestamp"), instrument)
+            require_fresh_timestamp(quote.get("last_trade_time"), f"{instrument} last trade")
+            for field in ("oi", "volume", "last_price"):
+                value = quote.get(field)
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+                    raise RuntimeError(f"Missing or invalid {field} in live option quote for {instrument}")
+            expiry = front_expiry_date if index < num_strikes else back_expiry_date
+            strike = strikes_to_fetch[index % num_strikes]
+            try:
+                quote["iv"] = estimate_iv_from_price(
+                    quote["last_price"], spot, strike, (expiry - today).days,
+                    option_type="CE", risk_free_rate=rate
+                )
+            except ValueError as exc:
+                raise RuntimeError(f"Cannot calculate IV for {instrument}: {exc}") from exc
+            quote["iv_source"] = "black_scholes_live_ltp"
+
         # Build options chain from quotes (using front leg quotes only for chain analysis)
         options_chain = {}
-        num_strikes = len(strikes_to_fetch)
         for i, strike in enumerate(strikes_to_fetch):
             # Front leg instruments are first half of instruments list
             inst_symbol_front = instruments[i]
@@ -370,7 +424,7 @@ class Orchestrator:
                 options_chain[float(strike)] = {
                     "oi": quote.get("oi", 0),
                     "volume": quote.get("volume", 0),
-                    "iv": quote.get("iv", 0.20),
+                    "iv": quote["iv"],
                     "ltp": quote.get("last_price", 0)
                 }
             else:
@@ -410,12 +464,13 @@ class Orchestrator:
 
         self.logger.info("\n💾 Saving comprehensive recommendations...")
 
-        data_dir = Path("data")
-        data_dir.mkdir(exist_ok=True)
+        data_dir = Path(os.environ.get("ADVISOR_OUTPUT_DIR", "data"))
+        data_dir.mkdir(parents=True, exist_ok=True)
 
         # Prepare JSON data
         output_data = {
             "analysis_time": analysis_time.isoformat(),
+            "iv_method": "Black-Scholes, derived from live last traded prices; zero dividend yield",
             "market_regime": {
                 "classification": regime.classification.value,
                 "confidence": regime.confidence,
@@ -492,6 +547,7 @@ class Orchestrator:
         lines.append("")
         lines.append(f"📅 Analysis Time: {analysis_time.strftime('%Y-%m-%d %H:%M:%S IST')}")
         lines.append(f"📊 Market Regime: {regime.classification.value.upper()} (Confidence: {regime.confidence:.0%})")
+        lines.append("IV: Black-Scholes calculated from live last traded prices (zero dividend yield).")
         lines.append("")
 
         # Market overview

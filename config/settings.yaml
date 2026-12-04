@@ -52,6 +52,14 @@ agents:
     email:
       max_retries: 3
       retry_delay_seconds: 5
+      daily_summary:
+        enabled: true  # Always send daily summary email
+        include_no_positions: true  # Send even when no positions exist
+        subject_prefix: "Calendar Spread Advisory"
+      visual_indicators:
+        profit_target_color: "#22c55e"  # Green strip for profit target met
+        stop_loss_color: "#ef4444"      # Red strip for stop loss exceeded
+        neutral_color: "#3b82f6"        # Blue for normal status
     purge_schedule:
       time: "15:30"
 

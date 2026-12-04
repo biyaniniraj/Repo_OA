@@ -344,3 +344,279 @@ Calendar Spread Advisor System
 """
 
         return subject, body
+
+    def send_daily_summary(
+        self,
+        positions: List,
+        market_data: Dict[str, Any],
+        regime: Any,
+        recommendations: List[Recommendation],
+        strike_evaluations: List = None,
+        option_quotes: Dict[str, Dict[str, Any]] = None
+    ) -> Dict[str, Any]:
+        """
+        Generate and send daily summary email with visual indicators.
+
+        Args:
+            positions: List of CalendarSpreadPosition objects
+            market_data: Market data snapshots by symbol
+            regime: MarketRegime analysis
+            recommendations: List of recommendations (may be empty)
+            strike_evaluations: Optional strike evaluations
+            option_quotes: Optional option chain quotes
+
+        Returns:
+            Send status report
+        """
+        from datetime import datetime
+        
+        self.log_info("Generating daily summary email")
+        
+        # Get color configuration
+        email_config = self.config.get_system_config().agents.get("alert_engine", {}).get("email", {})
+        config = email_config.get("visual_indicators", {})
+        profit_color = config.get("profit_target_color", "#22c55e")
+        loss_color = config.get("stop_loss_color", "#ef4444")
+        neutral_color = config.get("neutral_color", "#3b82f6")
+        
+        # Get trigger thresholds from trading_rules.yaml
+        trading_rules = self.config.get_trading_rules()
+        profit_threshold = trading_rules.adjustment_triggers["profit_target"]["threshold_pct"]
+        loss_threshold = trading_rules.adjustment_triggers["stop_loss"]["threshold_pct"]
+        
+        # Check for threshold breaches
+        profit_target_met = any(p.pnl_percentage >= profit_threshold for p in positions) if positions else False
+        stop_loss_exceeded = any(p.pnl_percentage <= loss_threshold for p in positions) if positions else False
+        
+        # Build HTML email
+        html_body = self._build_daily_summary_html(
+            positions=positions,
+            market_data=market_data,
+            regime=regime,
+            recommendations=recommendations,
+            profit_target_met=profit_target_met,
+            stop_loss_exceeded=stop_loss_exceeded,
+            profit_color=profit_color,
+            loss_color=loss_color,
+            neutral_color=neutral_color,
+            profit_threshold=profit_threshold,
+            loss_threshold=loss_threshold
+        )
+        
+        # Determine subject based on status
+        summary_config = email_config.get("daily_summary", {})
+        subject_prefix = summary_config.get("subject_prefix", "Calendar Spread Advisory")
+        
+        if stop_loss_exceeded:
+            subject = f"🔴 {subject_prefix} - STOP LOSS ALERT"
+            priority = Priority.CRITICAL
+        elif profit_target_met:
+            subject = f"🟢 {subject_prefix} - PROFIT TARGET REACHED"
+            priority = Priority.WARNING
+        elif positions:
+            subject = f"{subject_prefix} - Daily Summary ({len(positions)} positions)"
+            priority = Priority.INFO
+        else:
+            subject = f"{subject_prefix} - Daily Summary (No positions)"
+            priority = Priority.INFO
+        
+        # Send email
+        try:
+            success = self.email_sender.send(
+                subject=subject,
+                body=html_body,
+                html=True,
+                priority=priority
+            )
+            
+            if success:
+                self.log_info(f"✓ Daily summary email sent: {subject}")
+                return {
+                    "email_sent": True,
+                    "alerts_count": len(recommendations),
+                    "positions_count": len(positions),
+                    "profit_target_met": profit_target_met,
+                    "stop_loss_exceeded": stop_loss_exceeded
+                }
+            else:
+                self.log_error("Failed to send daily summary email")
+                return {
+                    "email_sent": False,
+                    "error": "Email send failed"
+                }
+                
+        except Exception as e:
+            self.log_error(f"Error sending daily summary email: {e}")
+            return {
+                "email_sent": False,
+                "error": str(e)
+            }
+
+    def _build_daily_summary_html(
+        self,
+        positions: List,
+        market_data: Dict[str, Any],
+        regime: Any,
+        recommendations: List[Recommendation],
+        profit_target_met: bool,
+        stop_loss_exceeded: bool,
+        profit_color: str,
+        loss_color: str,
+        neutral_color: str,
+        profit_threshold: float,
+        loss_threshold: float
+    ) -> str:
+        """Build HTML email body for daily summary."""
+        from datetime import datetime
+        
+        html_parts = []
+        
+        # Email header
+        html_parts.append("""
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <style>
+        body { font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 800px; margin: 0 auto; padding: 20px; }
+        .alert-strip { padding: 20px; color: white; margin: 20px 0; border-radius: 5px; font-weight: bold; font-size: 16px; }
+        .section { margin: 20px 0; padding: 15px; background: #f9f9f9; border-radius: 5px; }
+        .section-title { font-size: 18px; font-weight: bold; color: #2c3e50; margin-bottom: 10px; border-bottom: 2px solid #3498db; padding-bottom: 5px; }
+        table { width: 100%; border-collapse: collapse; margin: 10px 0; }
+        th, td { padding: 10px; text-align: left; border-bottom: 1px solid #ddd; }
+        th { background: #34495e; color: white; }
+        .profit { color: #22c55e; font-weight: bold; }
+        .loss { color: #ef4444; font-weight: bold; }
+        .neutral { color: #3b82f6; }
+        .footer { margin-top: 30px; padding: 20px; background: #ecf0f1; border-radius: 5px; font-size: 12px; color: #7f8c8d; }
+    </style>
+</head>
+<body>
+""")
+        
+        # Visual indicator strips
+        if stop_loss_exceeded:
+            html_parts.append(f"""
+    <div class="alert-strip" style="background: {loss_color};">
+        ⚠️ STOP LOSS ALERT: One or more positions have exceeded the stop loss threshold ({loss_threshold}%)
+    </div>
+""")
+        
+        if profit_target_met:
+            html_parts.append(f"""
+    <div class="alert-strip" style="background: {profit_color};">
+        ✅ PROFIT TARGET REACHED: One or more positions have met the profit target ({profit_threshold}%+)
+    </div>
+""")
+        
+        # Title and timestamp
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S IST")
+        html_parts.append(f"""
+    <h1 style="color: #2c3e50;">Calendar Spread Advisory - Daily Summary</h1>
+    <p style="color: #7f8c8d;">Generated: {now}</p>
+    <p>IV is calculated from live last traded prices using Black-Scholes with zero dividend yield.</p>
+""")
+        
+        # Market overview section
+        html_parts.append("""
+    <div class="section">
+        <div class="section-title">📊 Market Overview</div>
+""")
+        
+        for symbol, data in market_data.items():
+            iv_text = f"{data.iv_percentile:.0f}%" if data.iv_percentile is not None else "N/A"
+            html_parts.append(f"""
+        <p><strong>{symbol}</strong>: ₹{data.spot_price:,.2f} | IV Percentile: {iv_text} | Volume: {data.volume:,}</p>
+""")
+        
+        html_parts.append(f"""
+        <p><strong>Market Regime</strong>: {regime.classification.value} (Confidence: {regime.confidence*100:.0f}%)</p>
+    </div>
+""")
+        
+        # Positions section
+        if positions:
+            html_parts.append("""
+    <div class="section">
+        <div class="section-title">📈 Current Positions</div>
+        <table>
+            <tr>
+                <th>Position</th>
+                <th>Strike</th>
+                <th>Front Expiry</th>
+                <th>Back Expiry</th>
+                <th>P&L</th>
+                <th>P&L %</th>
+                <th>Net Delta</th>
+                <th>Net Theta</th>
+            </tr>
+""")
+            
+            for pos in positions:
+                pnl_class = "profit" if pos.pnl_percentage > 0 else "loss" if pos.pnl_percentage < 0 else "neutral"
+                pnl_sign = "+" if pos.pnl_percentage > 0 else ""
+                
+                html_parts.append(f"""
+            <tr>
+                <td>{pos.symbol}</td>
+                <td>{pos.front_leg.strike}</td>
+                <td>{pos.front_leg.expiry_date}</td>
+                <td>{pos.back_leg.expiry_date}</td>
+                <td class="{pnl_class}">₹{pos.total_pnl:,.2f}</td>
+                <td class="{pnl_class}">{pnl_sign}{pos.pnl_percentage:.2f}%</td>
+                <td>{pos.net_greeks.get('delta', 0):.4f}</td>
+                <td>{pos.net_greeks.get('theta', 0):.4f}</td>
+            </tr>
+""")
+            
+            html_parts.append("""
+        </table>
+    </div>
+""")
+        else:
+            html_parts.append("""
+    <div class="section">
+        <div class="section-title">📈 Current Positions</div>
+        <p>No active calendar spread positions</p>
+    </div>
+""")
+        
+        # Recommendations section
+        if recommendations:
+            html_parts.append("""
+    <div class="section">
+        <div class="section-title">🎯 Recommendations</div>
+""")
+            
+            for i, rec in enumerate(recommendations, 1):
+                html_parts.append(f"""
+        <div style="margin: 15px 0; padding: 10px; background: white; border-left: 4px solid {neutral_color};">
+            <h4>{i}. {rec.recommendation_type.value}: {rec.symbol}</h4>
+            <p><strong>Action:</strong> {rec.action}</p>
+            <p><strong>Rationale:</strong> {rec.rationale}</p>
+        </div>
+""")
+            
+            html_parts.append("""
+    </div>
+""")
+        else:
+            html_parts.append("""
+    <div class="section">
+        <div class="section-title">🎯 Recommendations</div>
+        <p>No new recommendations at this time</p>
+    </div>
+""")
+        
+        # Footer
+        html_parts.append("""
+    <div class="footer">
+        <p><strong>DISCLAIMER</strong></p>
+        <p>This is an advisory analysis only. Not a recommendation to trade. Conduct your own due diligence before entering any position. Options trading carries significant risk of loss.</p>
+        <p>Calendar Spread Advisor System</p>
+    </div>
+</body>
+</html>
+""")
+        
+        return "".join(html_parts)

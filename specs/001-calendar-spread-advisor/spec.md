@@ -73,6 +73,7 @@ The system sends ONE consolidated email per analysis run containing all recommen
 2. **Given** a stop loss alert was sent at 10:30 AM, **When** system runs again at 10:45 AM with same stop loss condition, **Then** duplicate alert is suppressed (not re-sent)
 3. **Given** a profit target alert was previously sent, **When** profit increases further (+5% more), **Then** updated alert is sent with new profit figure
 4. **Given** new recommendations generated (not in alert history), **When** alert engine evaluates them, **Then** one email is sent immediately with all recommendations, position context, and actionable steps
+5. **Given** daily summary email is enabled in config, **When** system runs with positions but no triggers met, **Then** ONE summary email is sent with current status (P&L, Greeks, market regime), visual indicators (green strip for profit ≥30%, red strip for loss ≤-50%), and comprehensive position overview
 
 ---
 
@@ -123,7 +124,7 @@ For each position, the system calculates real-time option Greeks (delta, theta, 
 ### Functional Requirements
 
 - **FR-001**: System MUST fetch current positions from Kite Connect API at start of each run
-- **FR-002**: System MUST fetch real-time market data (spot price, IV, volume, open interest) for monitored symbols (NIFTY, BANKNIFTY) from Kite Connect
+- **FR-002**: System MUST fetch real-time market data (spot price, option prices, volume, open interest) for monitored symbols (NIFTY, BANKNIFTY) from Kite Connect. When Kite does not provide IV, derive it from fresh option prices and label it as model-calculated; abort on stale inputs, invalid prices, or solver failure.
 - **FR-003**: System MUST calculate option Greeks (delta, theta, vega, gamma) for each position leg using Black-Scholes model
 - **FR-004**: System MUST identify market regime (trending/sideways/volatile) based on spot price movement, IV levels, and volume patterns
 - **FR-005**: When no active positions exist, system MUST analyze market conditions and generate 0-3 specific calendar spread entry recommendations
@@ -196,6 +197,10 @@ For each position, the system calculates real-time option Greeks (delta, theta, 
 ---
 
 ## Data Freshness Requirements *(added 2026-12-01)*
+
+### Calculated implied volatility *(amended 2026-12-04)*
+
+For each analyzed leg, compute IV from its fresh last traded price and spot using European Black-Scholes, the configured risk-free rate, calendar days to expiry, and a zero dividend-yield assumption. The result is model-derived, not a Kite-provided IV. Reject stale quote or last-trade timestamps, invalid option prices, and non-convergent solutions; never substitute a fixed IV. Calculated IV is not an IV percentile: historical IV percentile remains unavailable unless independently supplied.
 
 ### Strike Selection Algorithm
 
@@ -309,7 +314,7 @@ Back leg selected: Jan 25 (within 31-65 range) ✓
 
 1. **Cache Directory**: `data/mcp_cache/`
    - `market_data.json` - Spot prices, OHLC
-   - `quotes.json` - Option quotes with OI, Volume, LTP, IV
+   - `quotes.json` - Option quotes with OI, Volume, LTP, and source timestamps; IV is calculated from those prices
    - `positions.json` - Current positions
    - `historical_*.json` - Historical OHLC data
 

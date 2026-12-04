@@ -2,13 +2,20 @@
 
 <!--
 Sync Impact Report:
-- Version: 1.7.0 → 1.8.0 (Auto-Fetch Architecture)
-- Modified sections: Section VI Implementation - added auto-fetch workflow documentation
-- Rationale: User identified design flaw where system aborted instead of fetching fresh data when market open
-- Impact: System now attempts auto-fetch, provides clear guidance to Claude Code on data needs
-- Status: Amendment approved 2026-12-03
+- Version: 1.9.0 → 1.10.0 (Calculated IV)
+- Modified sections: Section VI - permit model-derived IV from fresh traded prices.
+- Rationale: Kite Connect does not supply IV; user approved calculation on 2026-12-04.
+- Impact: IV is labelled as calculated; invalid inputs or solver failure abort the run.
+- Status: Amendment approved 2026-12-04
 
 Previous amendments:
+- Version: 1.8.0 → 1.9.0 (Daily Summary Emails)
+- Modified sections: Section VI Implementation - added daily summary email behavior
+- Rationale: User requested always-send emails with visual indicators for profit/loss thresholds
+- Impact: System now sends daily summary regardless of triggers, with color-coded alerts
+- Status: Amendment approved 2026-12-04
+
+- Version: 1.7.0 → 1.8.0 (Auto-Fetch Architecture) - 2026-12-03
 - Version: 1.6.0 → 1.7.0 (Monthly Expiry Mandate for Both Legs) - 2026-12-02
 - Version: 1.5.0 → 1.6.0 (Cache Prohibition for Fresh Executions) - 2026-12-01
 - Version: 1.4.0 → 1.5.0 (Real Market Data Requirement) - 2026-12-01
@@ -73,17 +80,26 @@ When no active positions exist, the system MUST analyze market conditions and su
 - Spot price stability or expected direction aligns with strategy
 
 ### VI. Real Market Data Requirement (NON-NEGOTIABLE)
-The system MUST NOT generate any recommendations OR analyze positions without REAL market data from Kite MCP. The system MUST have actual Open Interest (OI), Volume, Implied Volatility (IV), and Last Traded Price (LTP) for option strikes being analyzed or monitored. If real data is unavailable (due to market hours, API issues, or cache staleness), the system MUST ABORT operations entirely.
+The system MUST NOT generate any recommendations OR analyze positions without REAL market data from Kite MCP. The system MUST have actual Open Interest (OI), Volume, and Last Traded Price (LTP), and model-derived Implied Volatility (IV), for option strikes being analyzed or monitored. IV MAY be calculated from fresh spot and option prices using Black-Scholes; it MUST be identified as calculated, with model assumptions disclosed. Missing or stale inputs, invalid prices, or failure to solve MUST abort the operation; fixed or fallback IV values are prohibited. If real data is unavailable (due to market hours, API issues, or cache staleness), the system MUST ABORT operations entirely.
 
 **Cache Prohibition for Fresh Executions**: Each fresh execution (invoked by user or scheduler) MUST fetch LIVE data from Kite MCP, NOT read from cache. This applies to ALL operations: entry signal generation, position monitoring, P&L calculation, Greeks analysis, and exit recommendations. Cache is only acceptable for data fetched within the SAME execution session. Stale cache from previous runs MUST be ignored or invalidated. The workflow is: (1) Claude Code fetches fresh data via MCP tools → (2) Caches it → (3) Python main.py runs using that fresh cache → (4) Next execution repeats from step 1.
 
-**Rationale**: Trading recommendations AND position analysis based on fake, estimated, or fallback data are financially dangerous and misleading. Real liquidity metrics (OI, Volume) are critical for calendar spread viability. Using fabricated data could lead to recommending illiquid strikes or spreads with poor execution risk. Stale cache (hours old) can show outdated OI/Volume/prices that no longer reflect current market conditions. 
+**Rationale**: Trading recommendations AND position analysis based on fake or fallback market data are financially dangerous and misleading. Model-derived IV is an estimate based on real market prices, not an exchange-provided observation. Real liquidity metrics (OI, Volume) are critical for calendar spread viability. Using fabricated data could lead to recommending illiquid strikes or spreads with poor execution risk. Stale cache (hours old) can show outdated OI/Volume/prices that no longer reflect current market conditions.
 
 **Position Monitoring Risk**: Using stale prices for open positions can show false P&L (position appears profitable when actually in loss, or vice versa). Outdated IV affects Greeks calculations. Exit triggers (stop loss, profit target) based on old prices can miss critical adjustment opportunities or generate false alarms. Financial safety requires actual market conditions, not approximations or historical snapshots.
 
 **Implementation**: The orchestrator MUST verify that option chain data contains real market quotes. If Kite MCP returns empty/stale data, the system MUST log clear error messages and exit without generating recommendations. No fallback values are permitted for recommendation generation. Cache files MUST include timestamps, and cache readers MUST reject data older than 5 minutes.
 
 **Auto-Fetch Architecture** (v1.8.0): The KiteMCPClient detects stale cache and attempts auto-fetch when market is open. Due to technical constraints (Python cannot directly call MCP tools, which exist only in Claude Code sessions), the workflow is: (1) Python detects stale cache + market open → (2) Attempts fetch (logs clear need) → (3) Claude Code fetches data via MCP → (4) Python re-runs with fresh cache. This eliminates blind aborts and makes the system self-documenting about data needs.
+
+**Daily Summary Emails** (v1.9.0): The system sends a daily summary email after each analysis run when configured (`email.daily_summary.enabled: true`). The email includes:
+- Current positions with P&L, Greeks, and days to expiry
+- Market regime analysis and spot price
+- Entry/exit recommendations (if any)
+- Visual indicators: Green strip for profit targets met (≥30%), Red strip for stop loss exceeded (≤-50%)
+- HTML formatting for readability
+
+This ensures the user receives regular updates even when no action triggers are met, maintaining visibility into portfolio status. The feature is configurable per spec requirement for "optional, configurable" daily summaries.
 
 **Known Limitation - Position Entry Metadata**: Kite positions API provides current holdings but not original entry date/spot price. The system approximates these values when detecting existing positions, which may affect historical P&L tracking accuracy. For precise tracking, entry metadata should be stored separately when positions are opened (future enhancement).
 
@@ -163,4 +179,4 @@ Amendments require:
 ### Development Guidance
 Runtime development guidance and best practices are documented in `.specify/memory/guidance.md` (to be created). The constitution defines **what** is required; guidance documents explain **how** to implement it.
 
-**Version**: 1.8.0 | **Ratified**: 2026-11-25 | **Last Amended**: 2026-12-03
+**Version**: 1.10.0 | **Ratified**: 2026-11-25 | **Last Amended**: 2026-12-04

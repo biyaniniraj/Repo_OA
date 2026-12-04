@@ -11,10 +11,26 @@ This eliminates the need for Claude Code to manually fetch data before every run
 
 import json
 import logging
+import os
 import requests
 from typing import Dict, List, Optional, Any
 from datetime import datetime
 from pathlib import Path
+
+
+def require_fresh_timestamp(value: str, label: str) -> None:
+    """Reject missing, future, or over-five-minute-old timezone-aware timestamps."""
+    if not isinstance(value, str):
+        raise ValueError(f"{label} timestamp is missing")
+    try:
+        timestamp = datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError(f"{label} timestamp is invalid") from exc
+    if timestamp.tzinfo is None:
+        raise ValueError(f"{label} timestamp must include a timezone")
+    age = (datetime.now(timestamp.tzinfo) - timestamp).total_seconds()
+    if not 0 <= age <= 300:
+        raise ValueError(f"{label} timestamp is outside the 5-minute freshness window")
 
 
 class KiteMCPClient:
@@ -27,7 +43,7 @@ class KiteMCPClient:
             mcp_server_url: MCP server endpoint (default: http://localhost:49626)
         """
         self.logger = logging.getLogger(__name__)
-        self.cache_dir = Path("data/mcp_cache")
+        self.cache_dir = Path(os.environ.get("KITE_MCP_CACHE_DIR", "data/mcp_cache"))
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.mcp_server_url = mcp_server_url
 
@@ -48,19 +64,17 @@ class KiteMCPClient:
             try:
                 with open(cache_path, 'r') as f:
                     data = json.load(f)
-                    # Check if cache is fresh (within 5 minutes)
-                    if 'timestamp' in data:
-                        cache_time = datetime.fromisoformat(data['timestamp'])
-                        # Strip timezone info for comparison (both should be naive)
-                        if cache_time.tzinfo is not None:
-                            cache_time = cache_time.replace(tzinfo=None)
-                        age_seconds = (datetime.now() - cache_time).total_seconds()
-                        if age_seconds > 300:  # 5 minutes = Constitutional limit
-                            self.logger.error(
-                                f"❌ CONSTITUTIONAL VIOLATION: Cache {cache_file} is {age_seconds:.0f}s old "
-                                f"(limit: 300s). Rejecting stale cache per Constitution v1.6.0 Section VI."
-                            )
-                            return None  # REJECT stale cache
+                    if not data.get('timestamp'):
+                        raise ValueError("Cache timestamp is missing")
+                    cache_time = datetime.fromisoformat(data['timestamp'])
+                    now = datetime.now(cache_time.tzinfo) if cache_time.tzinfo else datetime.now()
+                    age_seconds = (now - cache_time).total_seconds()
+                    if age_seconds < 0 or age_seconds > 300:
+                        self.logger.error(
+                            f"Cache {cache_file} has invalid age {age_seconds:.0f}s "
+                            "(allowed: 0-300s); rejecting it."
+                        )
+                        return None
                     return data
             except Exception as e:
                 self.logger.error(f"Failed to read cache {cache_file}: {e}")
@@ -233,7 +247,7 @@ class KiteMCPClient:
                 'volume': data.get('volume', 0),
                 'oi': data.get('oi', 0),
                 'ohlc': data.get('ohlc', {}),
-                'timestamp': data.get('last_trade_time', '')
+                'timestamp': data.get('timestamp', '')
             }
 
         # Cache stale or missing - try to fetch fresh data
@@ -265,7 +279,7 @@ class KiteMCPClient:
                 'volume': data.get('volume', 0),
                 'oi': data.get('oi', 0),
                 'ohlc': data.get('ohlc', {}),
-                'timestamp': data.get('last_trade_time', '')
+                'timestamp': data.get('timestamp', '')
             }
 
         raise RuntimeError(f"Failed to fetch market data for {symbol} via MCP")
@@ -298,10 +312,13 @@ class KiteMCPClient:
         if cached and 'candles' in cached:
             # Filter by date range
             candles = cached['candles']
-            filtered = [
-                c for c in candles
-                if from_date <= datetime.fromisoformat(c['date']) <= to_date
-            ]
+            filtered = []
+            for candle in candles:
+                candle_time = datetime.fromisoformat(candle['date'])
+                if candle_time.tzinfo is not None:
+                    candle_time = candle_time.astimezone().replace(tzinfo=None)
+                if from_date <= candle_time <= to_date:
+                    filtered.append(candle)
             return filtered
 
         self.logger.warning(f"No historical data cache for {instrument_token}. Claude should call mcp__kite__market")

@@ -6,6 +6,7 @@ Calculates: Delta, Gamma, Theta, Vega, Rho
 
 import math
 from typing import Tuple
+from scipy.optimize import brentq
 from scipy.stats import norm
 
 
@@ -166,7 +167,7 @@ def estimate_iv_from_price(
     risk_free_rate: float = 0.07
 ) -> float:
     """
-    Estimate implied volatility from market price using Newton-Raphson.
+    Derive implied volatility from a European option's market price.
 
     Args:
         market_price: Observed market price of the option
@@ -179,33 +180,35 @@ def estimate_iv_from_price(
     Returns:
         Estimated IV as decimal (e.g., 0.15 for 15%)
     """
+    inputs = (market_price, spot_price, strike, days_to_expiry, risk_free_rate)
+    if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in inputs):
+        raise ValueError("IV inputs must be finite numbers")
+    if market_price <= 0 or spot_price <= 0 or strike <= 0 or days_to_expiry <= 0:
+        raise ValueError("IV requires positive price, spot, strike and time to expiry")
+    if option_type not in ("CE", "PE"):
+        raise ValueError("option_type must be CE or PE")
+
+    time = days_to_expiry / 365.0
+    discounted_strike = strike * math.exp(-risk_free_rate * time)
+    lower = max(spot_price - discounted_strike, 0) if option_type == "CE" else max(discounted_strike - spot_price, 0)
+    upper = spot_price if option_type == "CE" else discounted_strike
+    if not lower < market_price < upper:
+        raise ValueError("Option price is outside Black-Scholes no-arbitrage bounds")
+
     calc = GreeksCalculator(risk_free_rate)
 
-    # Initial guess
-    iv = 0.20  # Start with 20%
-
-    # Newton-Raphson iteration
-    max_iterations = 100
-    tolerance = 0.0001
-
-    for _ in range(max_iterations):
-        greeks = calc.calculate_all(spot_price, strike, days_to_expiry, iv, option_type)
-
-        price_diff = greeks['price'] - market_price
-
-        if abs(price_diff) < tolerance:
-            return iv
-
-        # Adjust IV using vega
-        vega = greeks['vega']
-        if vega > 0:
-            iv = iv - price_diff / (vega * 100)  # vega is per 1%, need per 100%
-            iv = max(0.01, min(2.0, iv))  # Keep IV between 1% and 200%
+    def price_difference(volatility):
+        d1, d2 = calc._calculate_d1_d2(spot_price, strike, time, volatility)
+        if option_type == "CE":
+            price = calc._call_price(spot_price, strike, time, volatility, d1, d2)
         else:
-            break
+            price = calc._put_price(spot_price, strike, time, volatility, d1, d2)
+        return price - market_price
 
-    # If convergence failed, return initial guess
-    return 0.20
+    try:
+        return float(brentq(price_difference, 1e-6, 10.0, xtol=1e-10))
+    except ValueError as exc:
+        raise ValueError("Could not solve implied volatility from option price") from exc
 
 
 # Global instance
